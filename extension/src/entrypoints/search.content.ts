@@ -1,6 +1,6 @@
 export default defineContentScript({
   matches: ['https://*.google.com/*', 'https://*.google.co.jp/*', 'https://*.google.co.uk/*', 'https://*.bing.com/*', 'https://*.baidu.com/*'],
-  main() {
+  main(ctx) {
     console.log('[Web Insight AI] Content script loaded for search engines:', window.location.href);
 
     let running = false;
@@ -65,6 +65,11 @@ export default defineContentScript({
         let fullResponse = '';
 
         try {
+          if ((ctx as any)?.isValid === false) {
+            console.log('[Web Insight AI] Context invalidated, skipping AI call');
+            running = false;
+            return;
+          }
           await ai.chatStream(
             [{ role: 'user', content: batchPrompt }],
             (chunk) => {
@@ -113,7 +118,12 @@ export default defineContentScript({
 
         setupClickTracking(batch.map((r) => r.url));
       } catch (err) {
-        console.error('[Web Insight AI] Search enhancement error:', err);
+        const msg = err instanceof Error ? err.message : String(err);
+        if (msg.includes('Extension context invalidated') || msg.includes('abort')) {
+          console.log('[Web Insight AI] Extension context invalidated, stopping search enhancement');
+        } else {
+          console.error('[Web Insight AI] Search enhancement error:', err);
+        }
       } finally {
         running = false;
       }
