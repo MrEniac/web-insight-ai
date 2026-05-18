@@ -67,75 +67,12 @@ public class OpenAiCompatibleProvider implements AiModelProvider {
 
     @Override
     public String chat(List<ChatMessage> messages, String model) {
-        ProviderConfig config = resolveProvider(model);
-        log.info("OpenAI-compatible chat with provider: {}, model: {}", config.providerName, config.model);
-
-        HttpHeaders headers = new HttpHeaders();
-        headers.setContentType(MediaType.APPLICATION_JSON);
-        headers.setBearerAuth(config.apiKey);
-
-        List<Map<String, String>> messageList = messages.stream()
-                .map(m -> Map.of("role", m.role(), "content", m.content()))
-                .toList();
-
-        Map<String, Object> body = Map.of(
-                "model", config.model,
-                "messages", messageList,
-                "stream", false
-        );
-
-        HttpEntity<String> request = new HttpEntity<>(toJson(body), headers);
-
-        try {
-            ResponseEntity<String> response = restTemplate.exchange(
-                    config.url + "/chat/completions",
-                    HttpMethod.POST,
-                    request,
-                    String.class
-            );
-
-            JsonNode json = objectMapper.readTree(response.getBody());
-            return json.path("choices").path(0).path("message").path("content").asText();
-        } catch (Exception e) {
-            log.error("OpenAI-compatible chat failed: {}", e.getMessage());
-            throw new RuntimeException(config.providerName + " chat failed: " + e.getMessage());
-        }
+        return doChat(messages, resolveWithApiKey(model, "", "", ""));
     }
 
     @Override
     public Flux<String> chatStream(List<ChatMessage> messages, String model) {
-        ProviderConfig config = resolveProvider(model);
-        log.info("OpenAI-compatible chatStream with provider: {}, model: {}", config.providerName, config.model);
-
-        List<Map<String, String>> messageList = messages.stream()
-                .map(m -> Map.of("role", m.role(), "content", m.content()))
-                .toList();
-
-        Map<String, Object> body = Map.of(
-                "model", config.model,
-                "messages", messageList,
-                "stream", true
-        );
-
-        return webClient.post()
-                .uri(config.url + "/chat/completions")
-                .contentType(MediaType.APPLICATION_JSON)
-                .header("Authorization", "Bearer " + config.apiKey)
-                .bodyValue(body)
-                .retrieve()
-                .bodyToFlux(String.class)
-                .filter(line -> line.startsWith("data: "))
-                .map(line -> line.substring(6))
-                .filter(data -> !"[DONE]".equals(data))
-                .mapNotNull(data -> {
-                    try {
-                        JsonNode json = objectMapper.readTree(data);
-                        return json.path("choices").path(0).path("delta").path("content").asText("");
-                    } catch (Exception e) {
-                        return null;
-                    }
-                })
-                .filter(text -> text != null && !text.isEmpty());
+        return doChatStream(messages, resolveWithApiKey(model, "", "", ""));
     }
 
     @Override
@@ -166,6 +103,75 @@ public class OpenAiCompatibleProvider implements AiModelProvider {
                 apiKey != null ? apiKey : "",
                 config.providerName
         );
+    }
+
+    public String chatWithConfig(List<ChatMessage> messages, ProviderConfig config) {
+        return doChat(messages, config);
+    }
+
+    public Flux<String> chatStreamWithConfig(List<ChatMessage> messages, ProviderConfig config) {
+        return doChatStream(messages, config);
+    }
+
+    private String doChat(List<ChatMessage> messages, ProviderConfig config) {
+        log.info("OpenAI-compatible chat: {} using {}", config.providerName, config.model);
+        HttpHeaders headers = new HttpHeaders();
+        headers.setContentType(MediaType.APPLICATION_JSON);
+        headers.setBearerAuth(config.apiKey);
+
+        List<Map<String, String>> messageList = messages.stream()
+                .map(m -> Map.of("role", m.role(), "content", m.content()))
+                .toList();
+
+        Map<String, Object> body = Map.of(
+                "model", config.model,
+                "messages", messageList,
+                "stream", false
+        );
+
+        HttpEntity<String> request = new HttpEntity<>(toJson(body), headers);
+        try {
+            ResponseEntity<String> response = restTemplate.exchange(
+                    config.url + "/chat/completions", HttpMethod.POST, request, String.class);
+            JsonNode json = objectMapper.readTree(response.getBody());
+            return json.path("choices").path(0).path("message").path("content").asText();
+        } catch (Exception e) {
+            log.error("{} chat failed: {}", config.providerName, e.getMessage());
+            throw new RuntimeException(config.providerName + " chat failed: " + e.getMessage());
+        }
+    }
+
+    private Flux<String> doChatStream(List<ChatMessage> messages, ProviderConfig config) {
+        log.info("OpenAI-compatible stream: {} using {}", config.providerName, config.model);
+        List<Map<String, String>> messageList = messages.stream()
+                .map(m -> Map.of("role", m.role(), "content", m.content()))
+                .toList();
+
+        Map<String, Object> body = Map.of(
+                "model", config.model,
+                "messages", messageList,
+                "stream", true
+        );
+
+        return webClient.post()
+                .uri(config.url + "/chat/completions")
+                .contentType(MediaType.APPLICATION_JSON)
+                .header("Authorization", "Bearer " + config.apiKey)
+                .bodyValue(body)
+                .retrieve()
+                .bodyToFlux(String.class)
+                .filter(line -> line.startsWith("data: "))
+                .map(line -> line.substring(6))
+                .filter(data -> !"[DONE]".equals(data))
+                .mapNotNull(data -> {
+                    try {
+                        JsonNode json = objectMapper.readTree(data);
+                        return json.path("choices").path(0).path("delta").path("content").asText("");
+                    } catch (Exception e) {
+                        return null;
+                    }
+                })
+                .filter(text -> text != null && !text.isEmpty());
     }
 
     private String toJson(Object obj) {

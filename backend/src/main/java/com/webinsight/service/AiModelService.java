@@ -33,25 +33,20 @@ public class AiModelService {
 
     public AiResponse analyze(AiRequest request) {
         String provider = resolveProvider(request.getProvider());
-
         try {
             String prompt = request.getPrompt();
             if (prompt == null && request.getData() != null) {
                 prompt = request.getData().toString();
             }
             String model = resolveModel(request);
-
             if ("ollama".equals(provider)) {
                 String result = ollamaProvider.generate(prompt, model);
                 return AiResponse.ok(result, model, provider);
             }
-
             OpenAiCompatibleProvider.ProviderConfig config = resolveCloudProvider(request);
-            String result = openAiCompatibleProvider.chat(
+            String result = openAiCompatibleProvider.chatWithConfig(
                     List.of(new AiModelProvider.ChatMessage("system", "You are a helpful AI assistant."),
-                            new AiModelProvider.ChatMessage("user", prompt)),
-                    config.model()
-            );
+                            new AiModelProvider.ChatMessage("user", prompt)), config);
             return AiResponse.ok(result, config.model(), provider);
         } catch (Exception e) {
             log.error("AI analysis failed: {}", e.getMessage());
@@ -61,41 +56,31 @@ public class AiModelService {
 
     public Flux<String> analyzeStream(AiRequest request) {
         String provider = resolveProvider(request.getProvider());
-        String model = resolveModel(request);
-
         String prompt = request.getPrompt();
         if (prompt == null && request.getData() != null) {
             prompt = request.getData().toString();
         }
-
         if ("ollama".equals(provider)) {
-            return ollamaProvider.generateStream(prompt, model);
+            return ollamaProvider.generateStream(prompt, resolveModel(request));
         }
-
         OpenAiCompatibleProvider.ProviderConfig config = resolveCloudProvider(request);
-        return openAiCompatibleProvider.chatStream(
+        return openAiCompatibleProvider.chatStreamWithConfig(
                 List.of(new AiModelProvider.ChatMessage("system", "You are a helpful AI assistant."),
-                        new AiModelProvider.ChatMessage("user", prompt)),
-                config.model()
-        );
+                        new AiModelProvider.ChatMessage("user", prompt)), config);
     }
 
     public AiResponse chat(AiRequest request) {
         String provider = resolveProvider(request.getProvider());
-
         try {
-            String model = resolveModel(request);
-            List<AiModelProvider.ChatMessage> messages = request.getMessages().stream()
+            List<AiModelProvider.ChatMessage> messages = request.getMessages() != null ? request.getMessages().stream()
                     .map(m -> new AiModelProvider.ChatMessage(m.getRole(), m.getContent()))
-                    .toList();
-
+                    .toList() : List.of();
             if ("ollama".equals(provider)) {
-                String result = ollamaProvider.chat(messages, model);
-                return AiResponse.ok(result, model, provider);
+                String result = ollamaProvider.chat(messages, resolveModel(request));
+                return AiResponse.ok(result, resolveModel(request), provider);
             }
-
             OpenAiCompatibleProvider.ProviderConfig config = resolveCloudProvider(request);
-            String result = openAiCompatibleProvider.chat(messages, config.model());
+            String result = openAiCompatibleProvider.chatWithConfig(messages, config);
             return AiResponse.ok(result, config.model(), provider);
         } catch (Exception e) {
             log.error("AI chat failed: {}", e.getMessage());
@@ -105,41 +90,29 @@ public class AiModelService {
 
     public Flux<String> chatStream(AiRequest request) {
         String provider = resolveProvider(request.getProvider());
-        String model = resolveModel(request);
-
-        List<AiModelProvider.ChatMessage> messages = request.getMessages().stream()
+        List<AiModelProvider.ChatMessage> messages = request.getMessages() != null ? request.getMessages().stream()
                 .map(m -> new AiModelProvider.ChatMessage(m.getRole(), m.getContent()))
-                .toList();
-
+                .toList() : List.of();
         if ("ollama".equals(provider)) {
-            return ollamaProvider.chatStream(messages, model);
+            return ollamaProvider.chatStream(messages, resolveModel(request));
         }
-
         OpenAiCompatibleProvider.ProviderConfig config = resolveCloudProvider(request);
-        return openAiCompatibleProvider.chatStream(messages, config.model());
+        return openAiCompatibleProvider.chatStreamWithConfig(messages, config);
     }
 
     private OpenAiCompatibleProvider.ProviderConfig resolveCloudProvider(AiRequest request) {
         String provider = resolveProvider(request.getProvider());
-
         String apiKey = request.getApiKey();
         String url = request.getApiUrl();
         String model = request.getModel();
-
         if (apiKey == null || apiKey.isEmpty()) {
             apiKey = providerConfigService.getDecryptedApiKey(provider);
         }
-
         ProviderConfigEntity dbConfig = providerConfigService.findByProviderName(provider).orElse(null);
         if (dbConfig != null) {
-            if (url == null || url.isEmpty()) {
-                url = dbConfig.getApiUrl();
-            }
-            if (model == null || model.isEmpty()) {
-                model = dbConfig.getModelName();
-            }
+            if (url == null || url.isEmpty()) url = dbConfig.getApiUrl();
+            if (model == null || model.isEmpty()) model = dbConfig.getModelName();
         }
-
         return openAiCompatibleProvider.resolveWithApiKey(provider, apiKey, model, url);
     }
 
@@ -147,17 +120,8 @@ public class AiModelService {
         return request.getModel() != null && !request.getModel().isEmpty() ? request.getModel() : null;
     }
 
-    private AiModelProvider getProvider(String provider) {
-        return providers.stream()
-                .filter(p -> p.supports(provider))
-                .findFirst()
-                .orElse(ollamaProvider);
-    }
-
     private String resolveProvider(String provider) {
-        if (provider == null || provider.isEmpty()) {
-            return "ollama";
-        }
+        if (provider == null || provider.isEmpty()) return "ollama";
         return provider.toLowerCase();
     }
 }
