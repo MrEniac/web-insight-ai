@@ -12,6 +12,8 @@ export default defineContentScript({
       import('@/components/SummaryPanel/render'),
     ]);
 
+    let summarizing = false;
+
     chrome.runtime.onMessage.addListener((message) => {
       if (message.type === 'AI_SUMMARY_REQUEST') {
         triggerSummary();
@@ -19,9 +21,13 @@ export default defineContentScript({
     });
 
     async function triggerSummary() {
+      if (summarizing) return;
+      summarizing = true;
+
       const content = ReadabilityService.extract(document);
       if (!content) {
         console.warn('[Web Insight AI] Could not extract page content');
+        summarizing = false;
         return;
       }
 
@@ -38,6 +44,8 @@ export default defineContentScript({
         } catch (err) {
           console.error('[Web Insight AI] Summary error:', err);
         }
+      } finally {
+        summarizing = false;
       }
     }
   },

@@ -11,10 +11,19 @@ export default defineContentScript({
       ]);
 
     const ai = new AIService();
+    let running = false;
+    let currentRepo: string | null = null;
+    let debounceTimer: ReturnType<typeof setTimeout> | null = null;
 
     const init = () => {
-      if (window.__webInsightAIInjected) return;
-      window.__webInsightAIInjected = true;
+      if (debounceTimer) clearTimeout(debounceTimer);
+      debounceTimer = setTimeout(() => {
+        doAnalyze();
+      }, 200);
+    };
+
+    const doAnalyze = () => {
+      if (running) return;
 
       const extractor = new GitHubExtractor();
       const data = extractor.extract();
@@ -23,6 +32,14 @@ export default defineContentScript({
         return;
       }
 
+      const repoKey = `${data.repoName}`;
+      if (currentRepo === repoKey && document.getElementById('web-insight-ai-github-card')) {
+        console.log('[Web Insight AI] Same repo already analyzed, skipping:', repoKey);
+        return;
+      }
+
+      running = true;
+      currentRepo = repoKey;
       console.log('[Web Insight AI] GitHub data extracted:', data);
       renderGitHubCardLoading();
 
@@ -34,6 +51,9 @@ export default defineContentScript({
         })
         .catch((err: Error) => {
           renderGitHubCardError(err.message);
+        })
+        .finally(() => {
+          running = false;
         });
     };
 
@@ -44,12 +64,12 @@ export default defineContentScript({
     }
 
     document.addEventListener('turbo:load', () => {
-      window.__webInsightAIInjected = false;
+      currentRepo = null;
       init();
     });
 
     document.addEventListener('turbolinks:load', () => {
-      window.__webInsightAIInjected = false;
+      currentRepo = null;
       init();
     });
   },
