@@ -1,3 +1,53 @@
+import '@/assets/main.css';
+
+interface SearchCacheEntry {
+  tags: string[][];
+  aiScores: (number | null)[];
+  timestamp: number;
+}
+
+async function getSearchCache(query: string, urls: string[]): Promise<SearchCacheEntry | null> {
+  try {
+    const key = `searchCache_${simpleHash(query + '|' + urls.join('|'))}`;
+    const stored = await chrome.storage.local.get(key);
+    const entry: SearchCacheEntry | undefined = stored[key];
+    if (!entry || !entry.tags || !entry.aiScores) return null;
+    if (Date.now() - entry.timestamp > 30 * 60 * 1000) return null;
+    return entry;
+  } catch {
+    return null;
+}
+
+async function setSearchCache(query: string, urls: string[], tags: string[][], aiScores: (number | null)[]): Promise<void> {
+  try {
+    const key = `searchCache_${simpleHash(query + '|' + urls.join('|'))}`;
+    const entry: SearchCacheEntry = { tags, aiScores, timestamp: Date.now() };
+    await chrome.storage.local.set({ [key]: entry });
+    pruneSearchCache();
+  } catch {}
+}
+
+async function pruneSearchCache(): Promise<void> {
+  try {
+    const all = await chrome.storage.local.get(null);
+    const cacheKeys = Object.keys(all).filter((k) => k.startsWith('searchCache_'));
+    if (cacheKeys.length <= 50) return;
+    const sorted = cacheKeys
+      .map((k) => ({ key: k, ts: (all[k] as SearchCacheEntry)?.timestamp || 0 }))
+      .sort((a, b) => a.ts - b.ts);
+    const toRemove = sorted.slice(0, sorted.length - 30).map((e) => e.key);
+    await chrome.storage.local.remove(toRemove);
+  } catch {}
+}
+
+function simpleHash(str: string): string {
+  let h = 0;
+  for (let i = 0; i < str.length; i++) {
+    h = ((h << 5) - h + str.charCodeAt(i)) | 0;
+  }
+  return (h >>> 0).toString(36);
+}
+
 export default defineContentScript({
   matches: ['https://*.google.com/*', 'https://*.google.co.jp/*', 'https://*.google.co.uk/*', 'https://*.bing.com/*', 'https://*.baidu.com/*'],
   async main(ctx) {
@@ -61,40 +111,56 @@ export default defineContentScript({
 
         const batch = unprocessed.slice(0, 10);
         const query = extractSearchQuery();
-        const batchPrompt = buildSearchBatchPrompt(batch, query);
-        console.log('[Web Insight AI] Sending batch prompt, length:', batchPrompt.length);
+        const batchUrls = batch.map((r) => r.url);
 
-        let fullResponse = '';
+        let tagsMap: string[][] = [];
+        let aiScores: (number | null)[] = [];
 
-        try {
-          if ((ctx as any)?.isValid === false) {
-            console.log('[Web Insight AI] Context invalidated, skipping AI call');
+        const cached = await getSearchCache(query, batchUrls);
+        if (cached) {
+          console.log('[Web Insight AI] Using cached search results');
+          tagsMap = cached.tags;
+          aiScores = cached.aiScores;
+          while (tagsMap.length < batch.length) tagsMap.push([]);
+          while (aiScores.length < batch.length) aiScores.push(null);
+        } else {
+          const batchPrompt = buildSearchBatchPrompt(batch, query);
+          console.log('[Web Insight AI] Sending batch prompt, length:', batchPrompt.length);
+
+          let fullResponse = '';
+
+          try {
+            if ((ctx as any)?.isValid === false) {
+              console.log('[Web Insight AI] Context invalidated, skipping AI call');
+              running = false;
+              return;
+            }
+            await ai.chatStream(
+              [{ role: 'user', content: batchPrompt }],
+              (chunk) => {
+                fullResponse += chunk;
+              },
+            );
+          } catch (err) {
+            console.error('[Web Insight AI] AI call failed:', err);
+            batch.forEach((result) => {
+              const loading = result.element.querySelector('.web-insight-ai-tag-loading');
+              if (loading) loading.remove();
+            });
             running = false;
             return;
           }
-          await ai.chatStream(
-            [{ role: 'user', content: batchPrompt }],
-            (chunk) => {
-              fullResponse += chunk;
-            },
-          );
-        } catch (err) {
-          console.error('[Web Insight AI] AI call failed:', err);
-          batch.forEach((result) => {
-            const loading = result.element.querySelector('.web-insight-ai-tag-loading');
-            if (loading) loading.remove();
-          });
-          running = false;
-          return;
+
+          console.log('[Web Insight AI] AI response length:', fullResponse.length);
+          console.log('[Web Insight AI] AI response preview:', fullResponse.substring(0, 300));
+
+          tagsMap = parseBatchResponse(fullResponse, batch.length);
+          aiScores = parseRelevanceScores(fullResponse, batch.length);
+          console.log('[Web Insight AI] Parsed tags:', tagsMap.map((t) => t?.join(',') || 'empty'));
+          console.log('[Web Insight AI] AI scores:', aiScores);
+
+          await setSearchCache(query, batchUrls, tagsMap, aiScores);
         }
-
-        console.log('[Web Insight AI] AI response length:', fullResponse.length);
-        console.log('[Web Insight AI] AI response preview:', fullResponse.substring(0, 300));
-
-        const tagsMap = parseBatchResponse(fullResponse, batch.length);
-        const aiScores = parseRelevanceScores(fullResponse, batch.length);
-        console.log('[Web Insight AI] Parsed tags:', tagsMap.map((t) => t?.join(',') || 'empty'));
-        console.log('[Web Insight AI] AI scores:', aiScores);
 
         batch.forEach((result, i) => {
           const loading = result.element.querySelector('.web-insight-ai-tag-loading');
