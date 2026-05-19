@@ -157,12 +157,13 @@ public class OpenAiCompatibleProvider implements AiModelProvider {
                 .uri(config.url + "/chat/completions")
                 .contentType(MediaType.APPLICATION_JSON)
                 .header("Authorization", "Bearer " + config.apiKey)
+                .accept(MediaType.TEXT_EVENT_STREAM)
                 .bodyValue(body)
                 .retrieve()
                 .bodyToFlux(String.class)
-                .filter(line -> line.startsWith("data: "))
-                .map(line -> line.substring(6))
-                .filter(data -> !"[DONE]".equals(data))
+                .filter(line -> !line.trim().isEmpty())
+                .map(line -> line.startsWith("data: ") ? line.substring(6) : line)
+                .filter(data -> !"[DONE]".equals(data.trim()))
                 .mapNotNull(data -> {
                     try {
                         JsonNode json = objectMapper.readTree(data);

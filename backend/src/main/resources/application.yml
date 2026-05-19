@@ -32,7 +32,7 @@ ai:
   ollama:
     url: http://localhost:11434
     default-model: qwen3.5:2b
-    timeout: 120
+    timeout: 90
 
   providers:
     openai:

@@ -1,7 +1,15 @@
 export default defineContentScript({
   matches: ['https://*.google.com/*', 'https://*.google.co.jp/*', 'https://*.google.co.uk/*', 'https://*.bing.com/*', 'https://*.baidu.com/*'],
-  main(ctx) {
+  async main(ctx) {
     console.log('[Web Insight AI] Content script loaded for search engines:', window.location.href);
+
+    const [{ SearchEngineAdapter }, { AIService }] = await Promise.all([
+      import('@/services/search-adapter'),
+      import('@/services/ai-service'),
+    ]);
+    const ai = new AIService();
+    await ai.loadConfig();
+    console.log('[Web Insight AI] AI config loaded, mode:', (ai as any).config?.mode);
 
     let running = false;
     let processedCount = 0;
@@ -14,7 +22,6 @@ export default defineContentScript({
       running = true;
 
       try {
-        const { SearchEngineAdapter } = await import('@/services/search-adapter');
         const adapter = SearchEngineAdapter.detect();
         console.log('[Web Insight AI] Search adapter detected:', adapter ? adapter.constructor.name : null);
 
@@ -39,11 +46,6 @@ export default defineContentScript({
           running = false;
           return;
         }
-
-        const { AIService } = await import('@/services/ai-service');
-        const ai = new AIService();
-        await ai.loadConfig();
-        console.log('[Web Insight AI] AI config loaded, mode:', (ai as any).config?.mode);
 
         const stored = await chrome.storage.local.get('searchClicks');
         const clicks: Record<string, number> = stored.searchClicks || {};
@@ -132,7 +134,7 @@ export default defineContentScript({
     let debounceTimer: ReturnType<typeof setTimeout>;
     const debouncedEnhance = () => {
       clearTimeout(debounceTimer);
-      debounceTimer = setTimeout(enhanceSearchResults, 3000);
+      debounceTimer = setTimeout(enhanceSearchResults, 1000);
     };
 
     const observer = new MutationObserver(() => {

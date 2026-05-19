@@ -12,8 +12,6 @@ import org.springframework.http.MediaType;
 import org.springframework.web.bind.annotation.*;
 import reactor.core.publisher.Flux;
 
-import java.time.Duration;
-
 @Slf4j
 @RestController
 @RequestMapping("/api/ai")
@@ -59,8 +57,7 @@ public class AiGatewayController {
     @PostMapping(value = "/analyze/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
     public Flux<String> analyzeStream(@RequestBody AiRequest request) {
         log.info("Stream analyze request type: {}, provider: {}", request.getType(), request.getProvider());
-        return aiModelService.analyzeStream(request)
-                .delayElements(Duration.ofMillis(50));
+        return aiModelService.analyzeStream(request);
     }
 
     @PostMapping("/analyze/github")
@@ -96,8 +93,7 @@ public class AiGatewayController {
         aiRequest.setType("github");
         aiRequest.setPrompt(prompt);
 
-        return aiModelService.analyzeStream(aiRequest)
-                .delayElements(Duration.ofMillis(50));
+        return aiModelService.analyzeStream(aiRequest);
     }
 
     @PostMapping("/chat")
@@ -109,8 +105,7 @@ public class AiGatewayController {
     @PostMapping(value = "/chat/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
     public Flux<String> chatStream(@RequestBody AiRequest request) {
         log.info("Chat stream request, provider: {}", request.getProvider());
-        return aiModelService.chatStream(request)
-                .delayElements(Duration.ofMillis(50));
+        return aiModelService.chatStream(request);
     }
 
     @PostMapping("/summary")
@@ -175,8 +170,7 @@ public class AiGatewayController {
         aiRequest.setType("summary");
         aiRequest.setPrompt(prompt);
 
-        return aiModelService.analyzeStream(aiRequest)
-                .delayElements(Duration.ofMillis(50));
+        return aiModelService.analyzeStream(aiRequest);
     }
 
     @PostMapping("/search/tags")
@@ -212,7 +206,6 @@ public class AiGatewayController {
         aiRequest.setType("search");
         aiRequest.setPrompt(prompt);
 
-        return aiModelService.analyzeStream(aiRequest)
-                .delayElements(Duration.ofMillis(50));
+        return aiModelService.analyzeStream(aiRequest);
     }
 }

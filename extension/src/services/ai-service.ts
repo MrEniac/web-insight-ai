@@ -45,36 +45,62 @@ const DEFAULT_CONFIG: AiConfig = {
 
 export class AIService {
   private config: AiConfig = DEFAULT_CONFIG;
+  private configLoaded = false;
+  private configLoading: Promise<AiConfig> | null = null;
+  private pendingRequests: Map<string, Promise<string>> = new Map();
 
-  async loadConfig(): Promise<AiConfig> {
-    const stored = await chrome.storage.local.get([
+  async loadConfig(force = false): Promise<AiConfig> {
+    if (this.configLoaded && !force) return this.config;
+    if (this.configLoading && !force) return this.configLoading;
+
+    this.configLoading = chrome.storage.local.get([
       'modelMode', 'ollamaUrl', 'backendUrl',
       'cloudApiKey', 'cloudProvider',
       'customApiUrl', 'customApiKey', 'selectedModel',
-    ]);
-    this.config = {
-      mode: stored.modelMode || DEFAULT_CONFIG.mode,
-      ollamaUrl: stored.ollamaUrl || DEFAULT_CONFIG.ollamaUrl,
-      backendUrl: stored.backendUrl || DEFAULT_CONFIG.backendUrl,
-      cloudApiKey: stored.cloudApiKey || '',
-      cloudProvider: stored.cloudProvider || 'openai',
-      customApiUrl: stored.customApiUrl || '',
-      customApiKey: stored.customApiKey || '',
-      selectedModel: stored.selectedModel || '',
-    };
-    return this.config;
+    ]).then((stored) => {
+      this.config = {
+        mode: stored.modelMode || DEFAULT_CONFIG.mode,
+        ollamaUrl: stored.ollamaUrl || DEFAULT_CONFIG.ollamaUrl,
+        backendUrl: stored.backendUrl || DEFAULT_CONFIG.backendUrl,
+        cloudApiKey: stored.cloudApiKey || '',
+        cloudProvider: stored.cloudProvider || 'openai',
+        customApiUrl: stored.customApiUrl || '',
+        customApiKey: stored.customApiKey || '',
+        selectedModel: stored.selectedModel || '',
+      };
+      this.configLoaded = true;
+      this.configLoading = null;
+      return this.config;
+    });
+
+    return this.configLoading;
+  }
+
+  private requestKey(type: string, data: string): string {
+    return `${type}:${data.slice(0, 200)}`;
   }
 
   async analyzeGitHub(data: Record<string, unknown>): Promise<string> {
     await this.loadConfig();
     const prompt = this.buildGitHubPrompt(data);
+    const key = this.requestKey('github', prompt);
 
-    if (this.config.mode === 'local') {
-      return this.callOllamaChat([
-        { role: 'user', content: prompt },
-      ]);
-    }
-    return this.callBackend({ type: 'github', data: { prompt, ...data } });
+    const pending = this.pendingRequests.get(key);
+    if (pending) return pending;
+
+    const promise = (async () => {
+      try {
+        if (this.config.mode === 'local') {
+          return this.callOllamaChat([{ role: 'user', content: prompt }]);
+        }
+        return this.callBackend({ type: 'github', data: { prompt, ...data } });
+      } finally {
+        this.pendingRequests.delete(key);
+      }
+    })();
+
+    this.pendingRequests.set(key, promise);
+    return promise;
   }
 
   async analyzeGitHubStream(
@@ -96,13 +122,24 @@ export class AIService {
   async summarize(content: { title: string; text: string }): Promise<string> {
     await this.loadConfig();
     const prompt = `请对以下文章内容进行总结，提取核心要点：\n\n标题：${content.title}\n\n内容：${content.text}`;
+    const key = this.requestKey('summary', prompt);
 
-    if (this.config.mode === 'local') {
-      return this.callOllamaChat([
-        { role: 'user', content: prompt },
-      ]);
-    }
-    return this.callBackend({ type: 'summary', data: { prompt, ...content } });
+    const pending = this.pendingRequests.get(key);
+    if (pending) return pending;
+
+    const promise = (async () => {
+      try {
+        if (this.config.mode === 'local') {
+          return this.callOllamaChat([{ role: 'user', content: prompt }]);
+        }
+        return this.callBackend({ type: 'summary', data: { prompt, ...content } });
+      } finally {
+        this.pendingRequests.delete(key);
+      }
+    })();
+
+    this.pendingRequests.set(key, promise);
+    return promise;
   }
 
   async summarizeStream(

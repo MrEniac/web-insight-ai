@@ -3,8 +3,14 @@ import '@/assets/main.css';
 export default defineContentScript({
   matches: ['<all_urls>'],
   runAt: 'document_idle',
-  main() {
+  async main() {
     console.log('[Web Insight AI] Summary content script loaded');
+
+    const [{ ReadabilityService }, { AIService }, { showSummaryStreamPanel, showSummaryPanel }] = await Promise.all([
+      import('@/services/readability'),
+      import('@/services/ai-service'),
+      import('@/components/SummaryPanel/render'),
+    ]);
 
     chrome.runtime.onMessage.addListener((message) => {
       if (message.type === 'AI_SUMMARY_REQUEST') {
@@ -13,10 +19,6 @@ export default defineContentScript({
     });
 
     async function triggerSummary() {
-      const { ReadabilityService } = await import('@/services/readability');
-      const { AIService } = await import('@/services/ai-service');
-      const { showSummaryStreamPanel, showSummaryPanel } = await import('@/components/SummaryPanel/render');
-
       const content = ReadabilityService.extract(document);
       if (!content) {
         console.warn('[Web Insight AI] Could not extract page content');
@@ -30,7 +32,6 @@ export default defineContentScript({
         await ai.summarizeStream(content, onChunk);
         onComplete();
       } catch {
-        // fallback to non-streaming
         try {
           const result = await ai.summarize(content);
           showSummaryPanel({ title: content.title, summary: result });
