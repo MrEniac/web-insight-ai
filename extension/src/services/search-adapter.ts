@@ -67,15 +67,18 @@ class GoogleAdapter implements SearchAdapter {
 
 function createScoreBadge(score: number): HTMLElement {
   const span = document.createElement('span');
-  const pct = score >= 80 ? 3 : score >= 50 ? 2 : 1;
-  const colors: Record<number, [string, string]> = {
-    3: ['#e8f5e9', '#2e7d32'],
-    2: ['#fff3e0', '#e65100'],
-    1: ['#fce4ec', '#c62828'],
-  };
-  const [bg, fg] = colors[pct];
-  span.textContent = `匹配 ${score}%`;
-  span.style.cssText = `background:${bg};color:${fg};padding:2px 8px;border-radius:12px;font-size:12px;font-weight:600;`;
+  let bg: string, fg: string, label: string;
+  if (score >= 80) {
+    bg = '#e8f5e9'; fg = '#1b5e20'; label = '高匹配';
+  } else if (score >= 65) {
+    bg = '#e3f2fd'; fg = '#0d47a1'; label = '较相关';
+  } else if (score >= 45) {
+    bg = '#fff3e0'; fg = '#e65100'; label = '一般';
+  } else {
+    bg = '#fce4ec'; fg = '#b71c1c'; label = '低相关';
+  }
+  span.textContent = `${label} ${score}%`;
+  span.style.cssText = `background:${bg};color:${fg};padding:2px 8px;border-radius:12px;font-size:12px;font-weight:600;white-space:nowrap;`;
   return span;
 }
 
@@ -158,7 +161,7 @@ function injectTagsToElement(element: HTMLElement, tags: string[], score?: numbe
   tags.forEach((tag) => {
     const span = document.createElement('span');
     span.textContent = tag;
-    span.style.cssText = 'background:#e8f5e9;color:#2e7d32;padding:2px 8px;border-radius:12px;font-size:12px;white-space:nowrap;';
+    span.style.cssText = 'background:#f0f4f8;color:#37474f;padding:2px 8px;border-radius:12px;font-size:12px;white-space:nowrap;border:1px solid #cfd8dc;';
     tagContainer.appendChild(span);
   });
 

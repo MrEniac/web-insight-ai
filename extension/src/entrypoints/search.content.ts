@@ -48,7 +48,7 @@ export default defineContentScript({
         }
 
         const stored = await chrome.storage.local.get('searchClicks');
-        const clicks: Record<string, number> = stored.searchClicks || {};
+        const rawClicks: Record<string, any> = stored.searchClicks || {};
 
         for (const result of unprocessed.slice(0, 10)) {
           if (result.element.querySelector('.web-insight-ai-tag-loading')) continue;
@@ -102,10 +102,11 @@ export default defineContentScript({
           if (tagsMap[i] && tagsMap[i].length > 0) {
             try {
               const keywordScore = computeKeywordOverlap(query, result.title, result.description);
+              const titleMatch = computeTitleMatch(query, result.title);
               const urlSignal = computeUrlSignal(result.url);
-              const clickCount = clicks[result.url] || 0;
-              const finalScore = calculateFinalScore(keywordScore, urlSignal, aiScores[i] ?? 50, clickCount);
-              console.log(`[Web Insight AI] Result ${i}: ai=${aiScores[i]} kw=${keywordScore} url=${urlSignal} final=${finalScore}`);
+              const clickCount = getDomainClicks(rawClicks, result.url);
+              const finalScore = calculateFinalScore(keywordScore, urlSignal, aiScores[i], clickCount, titleMatch);
+              console.log(`[Web Insight AI] Result ${i}: ai=${aiScores[i]} kw=${keywordScore} title=${titleMatch} url=${urlSignal} final=${finalScore}`);
               adapter.injectTag(result.element, tagsMap[i], finalScore);
               processedCount++;
             } catch (e) {
@@ -160,14 +161,13 @@ function buildSearchBatchPrompt(results: Array<{ title: string; url: string; des
     .map((r, i) => `结果${i + 1}：\n标题：${r.title}\nURL：${r.url}\n描述：${r.description || '无'}`)
     .join('\n\n');
 
-  return `你是一个搜索结果分析助手。用户搜索了：「${query}」。请根据以下 ${results.length} 条搜索结果的信息，为每条结果生成 2-3 个简短的标签（中文），并评估与搜索意图的综合相关度（0-100分）。
+  return `用户搜索了「${query}」，请为以下 ${results.length} 条搜索结果各生成2-3个中文标签和0-100的相关度评分。
 
 ${items}
 
-请严格按以下格式输出（每条一行，标签后用 | 分隔分数）：
+要求：标签简短（2-4字），评分基于与搜索意图的匹配程度。严格按以下格式逐行输出，不要输出其他内容：
 1. 标签1, 标签2, 标签3 | 85
-2. 标签1, 标签2, 标签3 | 60
-${results.length}. 标签1, 标签2, 标签3 | 分数`;
+2. 标签1, 标签2, 标签3 | 60`;
 }
 
 function parseBatchResponse(response: string, count: number): string[][] {
@@ -182,10 +182,10 @@ function parseBatchResponse(response: string, count: number): string[][] {
     let tags: string[] | null = null;
     let targetIndex: number | null = null;
 
-    const numberedMatch = trimmed.match(/^(\d+)[.、)]\s*(.+)$/);
+    const numberedMatch = trimmed.match(/^(\d+)[.、)：)\s]+(.+)$/);
     if (numberedMatch) {
       targetIndex = parseInt(numberedMatch[1], 10) - 1;
-      const cleanContent = numberedMatch[2].replace(/\s*[|｜]\s*\d+\s*$/, '');
+      const cleanContent = numberedMatch[2].replace(/\s*[|｜]\s*\d+([\/]\d+)?\s*$/, '').replace(/\s*[（(]\s*\d+([\/]\d+)?\s*[）)]\s*$/, '');
       tags = cleanContent
         .split(/[,;，；、]/)
         .map((t) => t.trim())
@@ -193,7 +193,7 @@ function parseBatchResponse(response: string, count: number): string[][] {
     }
 
     if (!numberedMatch && seqIndex < count) {
-      const cleanContent = trimmed.replace(/\s*[|｜]\s*\d+\s*$/, '');
+      const cleanContent = trimmed.replace(/\s*[|｜]\s*\d+([\/]\d+)?\s*$/, '').replace(/\s*[（(]\s*\d+([\/]\d+)?\s*[）)]\s*$/, '');
       const commaSplit = cleanContent.split(/[,;，；、]/);
       if (commaSplit.length >= 2) {
         targetIndex = seqIndex;
@@ -219,16 +219,46 @@ function parseBatchResponse(response: string, count: number): string[][] {
 function calculateFinalScore(
   keywordOverlap: number,
   urlSignal: number,
-  aiScore: number,
+  aiScore: number | null,
   clickCount: number,
+  titleMatch: number,
 ): number {
-  const clickBonus = Math.min(clickCount * 5, 10);
-  return Math.round(
-    aiScore * 0.70 +
-    keywordOverlap * 0.10 +
-    urlSignal * 0.15 +
-    clickBonus * 0.05,
-  );
+  const normalizedAi = aiScore != null ? clamp(aiScore, 0, 100) : null;
+
+  let signalBase: number;
+
+  if (normalizedAi != null) {
+    const trustFactor = keywordOverlap > 60 ? 0.55 : keywordOverlap > 30 ? 0.50 : 0.45;
+    signalBase = normalizedAi * trustFactor
+      + keywordOverlap * 0.20
+      + titleMatch * 0.10
+      + urlSignal * 0.15;
+
+    if (normalizedAi < 40 && keywordOverlap > 70) {
+      signalBase += (keywordOverlap - 40) * 0.15;
+    }
+    if (normalizedAi > 80 && keywordOverlap < 20) {
+      signalBase -= 10;
+    }
+  } else {
+    signalBase = keywordOverlap * 0.45
+      + titleMatch * 0.20
+      + urlSignal * 0.35;
+  }
+
+  const clickBonus = computeClickBonus(clickCount);
+  signalBase += clickBonus;
+
+  return clamp(Math.round(signalBase), 0, 100);
+}
+
+function computeClickBonus(clickCount: number): number {
+  if (clickCount <= 0) return 0;
+  return Math.min(3 + Math.log2(clickCount + 1) * 3, 12);
+}
+
+function clamp(val: number, min: number, max: number): number {
+  return Math.max(min, Math.min(max, val));
 }
 
 function parseRelevanceScores(response: string, count: number): (number | null)[] {
@@ -239,60 +269,183 @@ function parseRelevanceScores(response: string, count: number): (number | null)[
   for (const line of lines) {
     const trimmed = line.trim();
     if (!trimmed) continue;
-    const numMatch = trimmed.match(/^(\d+)[.、)]/);
+
+    const numMatch = trimmed.match(/^(\d+)[.、)：)\s]+/);
     let idx: number | null = null;
     if (numMatch) idx = parseInt(numMatch[1], 10) - 1;
     else if (seqIndex < count) idx = seqIndex++;
+
     if (idx === null || idx < 0 || idx >= count) continue;
-    const scoreMatch = trimmed.match(/[|｜]\s*(\d+)\s*$/);
-    if (scoreMatch) {
-      const val = parseInt(scoreMatch[1], 10);
-      if (val >= 0 && val <= 100) scores[idx] = val;
+
+    let score: number | null = null;
+
+    const barScore = trimmed.match(/[|｜]\s*(\d{1,3})\s*(?:[\/％%]\s*\d{1,3})?\s*$/);
+    if (barScore) {
+      const val = parseInt(barScore[1], 10);
+      if (val >= 0 && val <= 100) score = val;
     }
+
+    if (score == null) {
+      const parenScore = trimmed.match(/[（(]\s*(\d{1,3})\s*(?:[\/％%]\s*\d{1,3})?\s*[）)]/);
+      if (parenScore) {
+        const val = parseInt(parenScore[1], 10);
+        if (val >= 0 && val <= 100) score = val;
+      }
+    }
+
+    if (score == null) {
+      const endScore = trimmed.match(/[：:]\s*(\d{1,3})\s*(?:[\/％%]\s*\d{1,3})?\s*$/);
+      if (endScore) {
+        const val = parseInt(endScore[1], 10);
+        if (val >= 0 && val <= 100) score = val;
+      }
+    }
+
+    if (score != null) scores[idx] = score;
   }
   return scores;
 }
 
 function computeKeywordOverlap(query: string, title: string, description: string): number {
   if (!query) return 50;
-  const queryWords = new Set(query.toLowerCase().replace(/[^\u4e00-\u9fa5a-z0-9\s]/g, '').split(/\s+/).filter((w) => w.length > 1));
-  if (queryWords.size === 0) return 50;
-  const targetText = `${title} ${description}`.toLowerCase().replace(/[^\u4e00-\u9fa5a-z0-9\s]/g, '');
-  const targetWords = new Set(targetText.split(/\s+/).filter((w) => w.length > 1));
-  let overlap = 0;
-  queryWords.forEach((w) => { if (targetWords.has(w)) overlap++; });
-  return Math.round((overlap / queryWords.size) * 100);
+
+  const queryTerms = tokenize(query.toLowerCase());
+  if (queryTerms.length === 0) return 50;
+
+  const titleLower = title.toLowerCase();
+  const descLower = description.toLowerCase();
+  const titleTerms = new Set(tokenize(titleLower));
+  const descTerms = new Set(tokenize(descLower));
+
+  let titleHits = 0;
+  let descHits = 0;
+  let substringHits = 0;
+
+  for (const term of queryTerms) {
+    const inTitle = titleTerms.has(term) || titleLower.includes(term);
+    const inDesc = descTerms.has(term) || descLower.includes(term);
+
+    if (inTitle) titleHits++;
+    else if (inDesc) descHits++;
+    else if (titleLower.includes(term.substring(0, Math.max(2, term.length - 1))) ||
+             descLower.includes(term.substring(0, Math.max(2, term.length - 1)))) substringHits++;
+  }
+
+  const exactRatio = (titleHits * 2 + descHits) / (queryTerms.length * 2);
+  const fuzzyRatio = substringHits / (queryTerms.length * 2);
+  const score = exactRatio * 80 + fuzzyRatio * 20;
+
+  return clamp(Math.round(score), 0, 100);
+}
+
+function computeTitleMatch(query: string, title: string): number {
+  if (!query || !title) return 0;
+
+  const queryTerms = tokenize(query.toLowerCase());
+  if (queryTerms.length === 0) return 0;
+
+  const titleLower = title.toLowerCase();
+  let hits = 0;
+  for (const term of queryTerms) {
+    if (titleLower.includes(term)) hits++;
+  }
+  return clamp(Math.round((hits / queryTerms.length) * 100), 0, 100);
+}
+
+function tokenize(text: string): string[] {
+  const terms: string[] = [];
+
+  const cjkChars: string[] = [];
+  const otherParts: string[] = [];
+  let currentCjk = '';
+
+  for (const ch of text) {
+    const code = ch.codePointAt(0)!;
+    if ((code >= 0x4e00 && code <= 0x9fff) ||
+        (code >= 0x3400 && code <= 0x4dbf) ||
+        (code >= 0xf900 && code <= 0xfaff)) {
+      currentCjk += ch;
+    } else {
+      if (currentCjk) { cjkChars.push(currentCjk); currentCjk = ''; }
+      otherParts.push(ch);
+    }
+  }
+  if (currentCjk) cjkChars.push(currentCjk);
+
+  for (const segment of cjkChars) {
+    if (segment.length >= 2) {
+      terms.push(segment);
+    }
+    for (let len = 2; len <= Math.min(segment.length, 4); len++) {
+      for (let start = 0; start <= segment.length - len; start++) {
+        terms.push(segment.substring(start, start + len));
+      }
+    }
+  }
+
+  const alphaPart = otherParts.join('');
+  const words = alphaPart.replace(/[^\w\s]/g, '').split(/\s+/).filter((w) => w.length > 0);
+  for (const word of words) {
+    if (word.length >= 2) terms.push(word);
+    if (word.length === 1 && /^[a-zA-Z]$/.test(word)) terms.push(word.toLowerCase());
+  }
+
+  return terms;
 }
 
 function computeUrlSignal(url: string): number {
   let score = 50;
   try {
-    const host = new URL(url).hostname;
+    const parsed = new URL(url);
+    const host = parsed.hostname;
+    const path = parsed.pathname.toLowerCase();
 
-    const tier1 = /\.gov($|\.[a-z]{2}$)|\.edu($|\.[a-z]{2}$)|\.mil($|\.[a-z]{2}$)/;
-    const tier2 = /(github\.com|stackoverflow\.com|wikipedia\.org|npmjs\.com|pypi\.org|crates\.io|rubygems\.org|docker\.com|hub\.docker\.com)/;
-    const tier3 = /(mozilla\.org|webkit\.org|chromium\.org|apache\.org|gnu\.org|kernel\.org|opensource\.org|ietf\.org|w3\.org)/;
-    const tier4 = /(reuters\.com|bbc\.com|bbc\.co\.uk|cnn\.com|nytimes\.com|wsj\.com|bloomberg\.com|apnews\.com|theguardian\.com|economist\.com|ft\.com)/;
-    const tier5 = /(apple\.com|google\.com|microsoft\.com|amazon\.com|meta\.com|ibm\.com|oracle\.com|intel\.com|nvidia\.com|amd\.com|cisco\.com|adobe\.com|salesforce\.com|sap\.com|vmware\.com)/;
-    const tier6 = /(arxiv\.org|researchgate\.net|scholar\.google\.com|nature\.com|science\.org|ieee\.org|acm\.org|springer\.com|elsevier\.com|pubmed\.ncbi\.nlm\.nih\.gov)/;
-    const tier7 = /(medium\.com|dev\.to|hashnode\.dev|reddit\.com|news\.ycombinator\.com|hackernews\.com|\.substack\.com)/;
-    const tier8 = /(\.org$|\.io$|\.dev$|docs\.|documentation)/;
+    const domainBoosts: [RegExp, number][] = [
+      [/\.gov($|\.[a-z]{2}$)|\.edu($|\.[a-z]{2}$)|\.mil($|\.[a-z]{2}$)/, 28],
+      [/(github\.com|stackoverflow\.com|wikipedia\.org|npmjs\.com|pypi\.org|crates\.io|rubygems\.org|hub\.docker\.com)/, 26],
+      [/(mozilla\.org|webkit\.org|chromium\.org|apache\.org|gnu\.org|kernel\.org|opensource\.org|ietf\.org|w3\.org)/, 24],
+      [/(arxiv\.org|researchgate\.net|scholar\.google|nature\.com|science\.org|ieee\.org|acm\.org|springer\.com|pubmed)/, 23],
+      [/(reuters\.com|bbc\.(com|co\.uk)|nytimes\.com|wsj\.com|bloomberg\.com|apnews\.com|theguardian\.com|economist\.com|ft\.com)/, 22],
+      [/(stackoverflow\.com|serverfault\.com|superuser\.com|askubuntu\.com|math\.overflow)/, 20],
+      [/(developer\.mozilla\.org|developer\.android\.com|developer\.apple\.com|docs\.microsoft\.com|learn\.microsoft\.com)/, 25],
+      [/(apple\.com|google\.com|microsoft\.com|amazon\.com|meta\.com|ibm\.com|oracle\.com|intel\.com|nvidia\.com|amd\.com)/, 18],
+      [/(medium\.com|dev\.to|hashnode\.dev|reddit\.com|news\.ycombinator\.com|\.substack\.com|freecodecamp\.org)/, 14],
+      [/(zhihu\.com|csdn\.net|juejin\.cn|segmentfault\.com|oschina\.net|v2ex\.com|runoob\.com|cnblogs\.com)/, 8],
+    ];
 
-    if (tier1.test(host)) score += 30;
-    else if (tier2.test(host)) score += 28;
-    else if (tier3.test(host)) score += 26;
-    else if (tier4.test(host)) score += 25;
-    else if (tier5.test(host)) score += 24;
-    else if (tier6.test(host)) score += 22;
-    else if (tier7.test(host)) score += 15;
-    else if (tier8.test(host)) score += 10;
-    else if (/zhihu\.com|csdn\.net|juejin\.cn|segmentfault\.com|oschina\.net|v2ex\.com/.test(host)) score += 8;
-    else if (/\.cn$/.test(host) && !/gov\.cn|edu\.cn/.test(host)) score += 5;
+    for (const [pattern, boost] of domainBoosts) {
+      if (pattern.test(host)) {
+        score += boost;
+        break;
+      }
+    }
 
-    if (host.includes('official') || host.includes('doc') || host.includes('developer')) score += 5;
-    if (/^www\./.test(host)) score += 3;
+    if (/^docs\.|developer\.|documentation\.|learn\./.test(host)) score += 10;
+    if (/^www\./.test(host)) score += 2;
+
+    const pathBoosts: [RegExp, number][] = [
+      [/\/(docs|documentation|api|reference|tutorial|guide|manual|handbook)\b/i, 8],
+      [/\/(wiki|readme|faq|getting-started|quickstart)\b/i, 6],
+      [/\/(blog|article|post|news)\b/i, 3],
+      [/\/(issues|pull|discussions|forum)\b/i, 2],
+      [/\/(download|store|shop|buy|pricing)\b/i, -4],
+    ];
+
+    for (const [pattern, boost] of pathBoosts) {
+      if (pattern.test(path)) score += boost;
+    }
+
+    const depth = path.split('/').filter(Boolean).length;
+    if (depth === 0) score -= 3;
+    else if (depth === 1) score += 1;
+
+    const tld = host.split('.').pop() || '';
+    const orgTlds: Record<string, number> = { org: 5, io: 3, dev: 4, app: 2, edu: 8, gov: 10 };
+    if (orgTlds[tld]) score = Math.max(score, 50) + orgTlds[tld] * 0.5;
+
+    if (/\.cn$/.test(host) && !/gov\.cn|edu\.cn/.test(host)) score += 2;
   } catch {}
-  return Math.min(100, score);
+  return clamp(Math.round(score), 0, 100);
 }
 
 function extractSearchQuery(): string {
@@ -319,16 +472,47 @@ function setupClickTracking(urls: string[]): void {
     if (!href || href.startsWith('javascript:')) return;
 
     try {
+      const domain = extractDomain(href);
+      if (!domain) return;
       const stored = await chrome.storage.local.get('searchClicks');
-      const clicks: Record<string, number> = stored.searchClicks || {};
-      clicks[href] = (clicks[href] || 0) + 1;
-      await chrome.storage.local.set({ searchClicks: clicks });
+      const clicks: Record<string, { count: number; lastClick: number }> = stored.searchClicks || {};
+      const key = domain;
+      const existing = clicks[key] || { count: 0, lastClick: Date.now() };
+      existing.count += 1;
+      existing.lastClick = Date.now();
+      clicks[key] = existing;
+
+      const keys = Object.entries(clicks)
+        .sort(([, a], [, b]) => b.lastClick - a.lastClick)
+        .slice(0, 200);
+      const trimmed: Record<string, { count: number; lastClick: number }> = {};
+      for (const [k, v] of keys) trimmed[k] = v;
+
+      await chrome.storage.local.set({ searchClicks: trimmed });
     } catch {}
   });
+}
+
+function extractDomain(url: string): string | null {
+  try {
+    return new URL(url).hostname;
+  } catch {
+    return null;
+  }
+}
+
+function getDomainClicks(clicks: Record<string, number> | Record<string, { count: number; lastClick: number }>, url: string): number {
+  const domain = extractDomain(url);
+  if (!domain) return 0;
+  const entry = clicks[domain];
+  if (!entry) return 0;
+  if (typeof entry === 'number') return entry;
+  return (entry as { count: number }).count;
 }
 
 declare global {
   interface Window {
     __webInsightClickTracked?: boolean;
+    __webInsightAIInjected?: boolean;
   }
 }
