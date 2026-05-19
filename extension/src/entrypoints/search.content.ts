@@ -1,5 +1,12 @@
 import '@/assets/main.css';
 
+declare global {
+  interface Window {
+    __webInsightClickTracked?: boolean;
+    __webInsightAIInjected?: boolean;
+  }
+}
+
 interface SearchCacheEntry {
   tags: string[][];
   aiScores: (number | null)[];
@@ -460,56 +467,90 @@ function tokenize(text: string): string[] {
 }
 
 function computeUrlSignal(url: string): number {
-  let score = 50;
+  let score = 45;
   try {
     const parsed = new URL(url);
     const host = parsed.hostname;
     const path = parsed.pathname.toLowerCase();
+    const params = parsed.searchParams;
 
-    const domainBoosts: [RegExp, number][] = [
-      [/\.gov($|\.[a-z]{2}$)|\.edu($|\.[a-z]{2}$)|\.mil($|\.[a-z]{2}$)/, 28],
-      [/(github\.com|stackoverflow\.com|wikipedia\.org|npmjs\.com|pypi\.org|crates\.io|rubygems\.org|hub\.docker\.com)/, 26],
-      [/(mozilla\.org|webkit\.org|chromium\.org|apache\.org|gnu\.org|kernel\.org|opensource\.org|ietf\.org|w3\.org)/, 24],
-      [/(arxiv\.org|researchgate\.net|scholar\.google|nature\.com|science\.org|ieee\.org|acm\.org|springer\.com|pubmed)/, 23],
-      [/(reuters\.com|bbc\.(com|co\.uk)|nytimes\.com|wsj\.com|bloomberg\.com|apnews\.com|theguardian\.com|economist\.com|ft\.com)/, 22],
-      [/(stackoverflow\.com|serverfault\.com|superuser\.com|askubuntu\.com|math\.overflow)/, 20],
-      [/(developer\.mozilla\.org|developer\.android\.com|developer\.apple\.com|docs\.microsoft\.com|learn\.microsoft\.com)/, 25],
-      [/(apple\.com|google\.com|microsoft\.com|amazon\.com|meta\.com|ibm\.com|oracle\.com|intel\.com|nvidia\.com|amd\.com)/, 18],
-      [/(medium\.com|dev\.to|hashnode\.dev|reddit\.com|news\.ycombinator\.com|\.substack\.com|freecodecamp\.org)/, 14],
-      [/(zhihu\.com|csdn\.net|juejin\.cn|segmentfault\.com|oschina\.net|v2ex\.com|runoob\.com|cnblogs\.com)/, 8],
+    // --- 域名权威信号（累加，不互斥） ---
+    const authoritySignals: [RegExp, number][] = [
+      [/\.gov($|\.[a-z]{2}$)|\.edu($|\.[a-z]{2}$)|\.mil($|\.[a-z]{2}$)/, 12],
+      [/(developer\.mozilla\.org|developer\.android\.com|developer\.apple\.com|docs\.microsoft\.com|learn\.microsoft\.com)/, 15],
+      [/(github\.com|stackoverflow\.com|wikipedia\.org|npmjs\.com|pypi\.org|crates\.io|rubygems\.org|hub\.docker\.com)/, 12],
+      [/(mozilla\.org|webkit\.org|chromium\.org|apache\.org|gnu\.org|kernel\.org|opensource\.org|ietf\.org|w3\.org)/, 10],
+      [/(arxiv\.org|researchgate\.net|scholar\.google|nature\.com|science\.org|ieee\.org|acm\.org|springer\.com|pubmed)/, 10],
+      [/(reuters\.com|bbc\.(com|co\.uk)|nytimes\.com|wsj\.com|bloomberg\.com|apnews\.com|theguardian\.com|economist\.com|ft\.com)/, 8],
+      [/(stackoverflow\.com|serverfault\.com|superuser\.com|askubuntu\.com)/, 8],
+      [/(medium\.com|dev\.to|hashnode\.dev|reddit\.com|news\.ycombinator\.com|\.substack\.com|freecodecamp\.org)/, 5],
+      [/(zhihu\.com|csdn\.net|juejin\.cn|segmentfault\.com|oschina\.net|v2ex\.com|runoob\.com|cnblogs\.com)/, 3],
     ];
-
-    for (const [pattern, boost] of domainBoosts) {
-      if (pattern.test(host)) {
-        score += boost;
-        break;
-      }
+    for (const [pattern, boost] of authoritySignals) {
+      if (pattern.test(host)) score += boost;
     }
 
-    if (/^docs\.|developer\.|documentation\.|learn\./.test(host)) score += 10;
+    // --- 域名结构信号 ---
+    // 子域名信号：docs/developer/learn/wiki 等
+    if (/^docs\.|developer\.|documentation\.|learn\.|wiki\./.test(host)) score += 6;
+    // www 子域名轻微加分（说明是正式站点）
     if (/^www\./.test(host)) score += 2;
+    // 域名长度：短域名更可能是官方站（github.com vs some-random-project.pages.github.io）
+    const mainDomain = host.replace(/^www\./, '').split('.').slice(-2).join('.');
+    if (mainDomain.length <= 6) score += 3;
+    else if (mainDomain.length >= 20) score -= 3;
+    // 连字符过多的域名可疑（many-random-words.example.com）
+    if ((host.match(/-/g) || []).length >= 4) score -= 4;
 
-    const pathBoosts: [RegExp, number][] = [
-      [/\/(docs|documentation|api|reference|tutorial|guide|manual|handbook)\b/i, 8],
-      [/\/(wiki|readme|faq|getting-started|quickstart)\b/i, 6],
-      [/\/(blog|article|post|news)\b/i, 3],
-      [/\/(issues|pull|discussions|forum)\b/i, 2],
-      [/\/(download|store|shop|buy|pricing)\b/i, -4],
+    // --- TLD 信号 ---
+    const tld = host.split('.').pop() || '';
+    const tldScores: Record<string, number> = { gov: 10, edu: 8, org: 4, dev: 3, io: 2, app: 1, cn: -1 };
+    if (tldScores[tld]) score += tldScores[tld];
+
+    // --- HTTPS 信号 ---
+    if (parsed.protocol === 'https:') score += 3;
+    if (parsed.protocol === 'http:') score -= 2;
+
+    // --- 路径深度信号 ---
+    const depth = path.split('/').filter(Boolean).length;
+    if (depth === 0) score -= 2;       // 首页通常不是搜索结果的答案
+    else if (depth >= 1 && depth <= 3) score += 2; // 合理深度
+    else if (depth >= 6) score -= 2;     // 过深路径可能质量低
+
+    // --- 路径关键词信号 ---
+    const pathSignals: [RegExp, number][] = [
+      [/\/(docs?|documentation|api|reference|tutorial|guide|manual|handbook)\b/i, 6],
+      [/\/(wiki|readme|faq|getting-started|quickstart|examples?)\b/i, 4],
+      [/\/(blog|article|post|news|press)\b/i, 1],
+      [/\/(issues?|pull|discussions?|forum)\b/i, -1],
+      [/\/(download|store|shop|buy|pricing|cart|checkout)\b/i, -3],
+      [/\/(login|signup|register|auth|signin)\b/i, -3],
     ];
-
-    for (const [pattern, boost] of pathBoosts) {
-      if (pattern.test(path)) score += boost;
+    for (const [pattern, delta] of pathSignals) {
+      if (pattern.test(path)) score += delta;
     }
 
-    const depth = path.split('/').filter(Boolean).length;
-    if (depth === 0) score -= 3;
-    else if (depth === 1) score += 1;
+    // --- 查询参数信号 ---
+    // 过多参数可能是指向动态页面/追踪链接
+    const paramCount = Array.from(params.keys()).length;
+    if (paramCount === 0) score += 1;
+    else if (paramCount >= 4) score -= 2;
+    // 常见追踪/会话参数降权
+    const trackingParams = ['utm_source', 'utm_medium', 'utm_campaign', 'fbclid', 'gclid', 'ref', 'source'];
+    for (const tp of trackingParams) {
+      if (params.has(tp)) score -= 1;
+    }
 
-    const tld = host.split('.').pop() || '';
-    const orgTlds: Record<string, number> = { org: 5, io: 3, dev: 4, app: 2, edu: 8, gov: 10 };
-    if (orgTlds[tld]) score = Math.max(score, 50) + orgTlds[tld] * 0.5;
+    // --- 垃圾/低质量特征扣分 ---
+    // 超长 URL（> 200 字符）可疑
+    if (url.length > 200) score -= 3;
+    // URL 中大量数字段（某种 ID 路径）
+    if ((path.match(/\/\d{5,}/g) || []).length >= 2) score -= 2;
+    // 常见低质量站点模式
+    if (/\.xyz$|\.top$|\.click$|\.buzz$|\.loan$|\.win$|\.tk$|\.ml$|\.ga$|\.cf$/i.test(host)) score -= 6;
+    // 内容农场/聚合站特征
+    if (/\b(tracker|proxy|mirror|download|free|crack|serial|keygen|torrent|warez)\b/i.test(path)) score -= 5;
 
-    if (/\.cn$/.test(host) && !/gov\.cn|edu\.cn/.test(host)) score += 2;
   } catch {}
   return clamp(Math.round(score), 0, 100);
 }
@@ -574,11 +615,4 @@ function getDomainClicks(clicks: Record<string, number> | Record<string, { count
   if (!entry) return 0;
   if (typeof entry === 'number') return entry;
   return (entry as { count: number }).count;
-}
-
-declare global {
-  interface Window {
-    __webInsightClickTracked?: boolean;
-    __webInsightAIInjected?: boolean;
-  }
 }
