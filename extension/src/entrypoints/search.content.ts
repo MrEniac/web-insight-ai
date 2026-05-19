@@ -478,11 +478,13 @@ function computeUrlSignal(url: string): number {
     const authoritySignals: [RegExp, number][] = [
       [/\.gov($|\.[a-z]{2}$)|\.edu($|\.[a-z]{2}$)|\.mil($|\.[a-z]{2}$)/, 12],
       [/(developer\.mozilla\.org|developer\.android\.com|developer\.apple\.com|docs\.microsoft\.com|learn\.microsoft\.com)/, 15],
-      [/(github\.com|stackoverflow\.com|wikipedia\.org|npmjs\.com|pypi\.org|crates\.io|rubygems\.org|hub\.docker\.com)/, 12],
+      [/(github\.com|stackoverflow\.com|npmjs\.com|pypi\.org|crates\.io|rubygems\.org|hub\.docker\.com)/, 12],
+      [/(wikipedia\.org|wikimedia\.org)/, 12],
       [/(mozilla\.org|webkit\.org|chromium\.org|apache\.org|gnu\.org|kernel\.org|opensource\.org|ietf\.org|w3\.org)/, 10],
       [/(arxiv\.org|researchgate\.net|scholar\.google|nature\.com|science\.org|ieee\.org|acm\.org|springer\.com|pubmed)/, 10],
       [/(reuters\.com|bbc\.(com|co\.uk)|nytimes\.com|wsj\.com|bloomberg\.com|apnews\.com|theguardian\.com|economist\.com|ft\.com)/, 8],
       [/(stackoverflow\.com|serverfault\.com|superuser\.com|askubuntu\.com)/, 8],
+      [/(apple\.com|google\.com|microsoft\.com|amazon\.com|meta\.com|ibm\.com|oracle\.com|intel\.com|nvidia\.com|amd\.com|cisco\.com|adobe\.com|salesforce\.com)/, 6],
       [/(medium\.com|dev\.to|hashnode\.dev|reddit\.com|news\.ycombinator\.com|\.substack\.com|freecodecamp\.org)/, 5],
       [/(zhihu\.com|csdn\.net|juejin\.cn|segmentfault\.com|oschina\.net|v2ex\.com|runoob\.com|cnblogs\.com)/, 3],
     ];
