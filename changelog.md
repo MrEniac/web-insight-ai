@@ -251,3 +251,86 @@
 - 前端 `callOllamaChat/Stream` + 后端 `OllamaProvider` 全部添加 `think: false`
 - `/no_think` 前缀对 2b 反致超时（120s），已移除
 - `/set nothink` 仅 CLI 交互模式有效，API 无效
+
+## [2026-05-20] API 调用性能全面优化
+
+### 前端 (extension/)
+
+#### AIService 缓存与去重
+- `loadConfig()` 添加内存缓存 + 请求去重，避免每次 API 调用重复读取 `chrome.storage`
+- 新增 `pendingRequests` Map，相同请求并发时自动复用 Promise（防止重复 AI 调用）
+- 新增 `requestKey()` 方法生成请求去重键
+
+#### 动态 import → 顶层并行预加载
+- `github.content.ts`：3 层嵌套 `import().then()` 改为 `Promise.all` 顶层并行预加载，消除串行延迟
+- `summary.content.ts`：3 个动态 import 改为 `Promise.all` 并行预加载
+- `search.content.ts`：模块预加载到 `main()` 顶部，运行时零 import 开销
+
+#### 搜索增强响应提速
+- 防抖从 3000ms 降至 1000ms，搜索结果出现后更快触发分析
+- `AIService` 实例复用（不再每次 `enhanceSearchResults` 都创建新实例）
+
+### 后端 (backend/)
+
+#### 流式 SSE 最大瓶颈修复
+- **移除所有 5 处 `delayElements(Duration.ofMillis(50))`** — 每个 token 额外延迟 50ms，500 token 响应多等 25 秒
+- 影响端点：`/analyze/stream`、`/analyze/github/stream`、`/chat/stream`、`/summary/stream`、`/search/tags/stream`
+
+#### HTTP 客户端超时优化
+- `RestTemplateConfig`：连接超时 10s→5s，读超时 120s→90s
+- `WebClientConfig`：新增连接超时(5s)、读超时(90s)、写超时(30s) 配置
+- `WebClientConfig`：始终创建带连接池的 `ReactorClientHttpConnector`（代理关闭时也保持性能）
+- `OpenAiCompatibleProvider`：流式请求添加 `Accept: text/event-stream` 头，改善 SSE 兼容性
+
+#### 代理配置优化
+- `ProxyConfig`：`nonProxyHosts` 扩展覆盖所有 172.16-31.x 私网段、`.local`、`.internal`
+- Ollama 本地请求不再绕行代理
+
+#### 超时配置
+- `application.yml`：Ollama 超时 120s→90s
+
+## [2026-05-20] 搜索结果打分算法重构
+
+### 评分引擎 `calculateFinalScore`
+
+| 维度 | 旧算法 | 新算法 |
+|------|--------|--------|
+| AI 权重 | 固定 70% | 动态信任因子 45%-55%（关键词匹配度越高越信任AI） |
+| 关键词权重 | 10% | 20% |
+| 标题匹配 | 无 | 10%（新增独立信号） |
+| URL 信号 | 15% | 15% |
+| 点击加成 | 固定 `n×5` 上限10 | 对数加成 `3+log2(n+1)×3` 上限12 |
+| AI 缺失兜底 | 固定 50 分 | 纯信号公式：kw 45% + title 20% + url 35% |
+| 交叉验证 | 无 | AI 低分+关键词高分→自动提分；AI 高分+关键词极低→自动扣分 |
+
+### 关键词匹配 `tokenize` 重写
+- 全新分词器：中文 n-gram 拆分（2-4字滑窗），搜索"前端开发"可匹配标题中"前端"和"开发"
+- 英文单字母词保留（C, R, Go 等技术词不再丢失）
+- 标题命中权重 ×2（`titleHits * 2 + descHits`）
+- 模糊匹配层：精确比 ×80 + 子串匹配 ×20
+
+### URL 信号 `computeUrlSignal` 重构
+- `else-if` 互斥瀑布 → 累加式评分（可叠加域名+子域名+路径信号）
+- 新增路径信号：`/docs` `/api` `/tutorial` +8、`/wiki` `/faq` +6、`/blog` +3、`/download` `/pricing` -4
+- 新增文档子域名加分：`docs.` `developer.` `learn.` +10
+- 新增 MDN/Android/Apple 开发者文档域名专属 +25
+- 新增 URL 深度评分（根路径 -3，1层 +1）
+- 新增 TLD 评分（.org +5, .dev +4, .io +3, .app +2）
+
+### 解析鲁棒性 `parseRelevanceScores`
+- 支持 6 种分数格式：`| 85`、`| 85/100`、`（85）`、`(85%)`、`：85`、`：85/100`
+- `parseBatchResponse` 同步增强：支持全角括号、编号后全角符号等变体
+
+### Prompt 优化 `buildSearchBatchPrompt`
+- 精简指令文本，减少 token 数
+- 明确要求"标签简短 2-4 字"和"不要输出其他内容"，降低格式偏差率
+
+### 点击跟踪 `setupClickTracking` 重构
+- 从全 URL 跟踪改为域名级聚合，避免 `chrome.storage` 无限膨胀
+- 存储 200 条上限，按最近点击时间排序淘汰最旧记录
+- 新增 `lastClick` 时间戳字段（为将来时间衰减做准备）
+
+### 评分 UI `createScoreBadge`
+- 从 3 级颜色改为 4 级：≥80 高匹配(绿)、≥65 较相关(蓝)、≥45 一般(橙)、<45 低相关(红)
+- 标签文字从数值改为语义：高匹配/较相关/一般/低相关
+- 标签样式加边框和更中性配色（#f0f4f8 背景 + #37474f 文字 + #cfd8dc 边框）
