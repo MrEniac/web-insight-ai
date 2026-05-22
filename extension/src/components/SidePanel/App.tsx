@@ -67,8 +67,7 @@ export default function App() {
   }
 
   async function sendMessage() {
-    if (input.trim() || loading) return;
-    if (!input.trim()) return;
+    if (!input.trim() || loading) return;
 
     const userMessage: Message = { role: 'user', content: input.trim() };
     setMessages((prev) => [...prev, userMessage]);
