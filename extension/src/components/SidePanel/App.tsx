@@ -22,6 +22,7 @@ export default function App() {
   const [showSettings, setShowSettings] = useState(false);
   const [pageContext, setPageContext] = useState<PageContext | null>(null);
   const [loadingContext, setLoadingContext] = useState(false);
+  const [contextError, setContextError] = useState('');
   const [config, setConfig] = useState<{
     mode: string;
     ollamaUrl: string;
@@ -49,16 +50,56 @@ export default function App() {
 
   async function loadPageContext() {
     setLoadingContext(true);
+    setContextError('');
     try {
       const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-      if (!tab?.id) return;
-
-      const response = await chrome.tabs.sendMessage(tab.id, { type: 'GET_PAGE_CONTENT' });
-      if (response?.title && response?.text) {
-        setPageContext({ title: response.title, url: response.url || '', text: response.text });
+      if (!tab?.id) {
+        setContextError('No active tab found');
+        return;
       }
-    } catch {
-      // content script not injected on this page
+
+      try {
+        const response = await chrome.tabs.sendMessage(tab.id, { type: 'GET_PAGE_CONTENT' });
+        if (response?.title && response?.text) {
+          setPageContext({ title: response.title, url: response.url || '', text: response.text });
+          return;
+        }
+      } catch {}
+
+      try {
+        const results = await chrome.scripting.executeScript({
+          target: { tabId: tab.id },
+          func: () => {
+            const title = document.title || '';
+            const url = window.location.href;
+            const body = document.body;
+            if (!body) return { title, url, text: '' };
+            const walker = document.createTreeWalker(body, NodeFilter.SHOW_TEXT, {
+              acceptNode(node) {
+                const parent = node.parentElement;
+                if (!parent) return NodeFilter.FILTER_REJECT;
+                const tag = parent.tagName.toLowerCase();
+                if (['script', 'style', 'noscript', 'meta', 'link'].includes(tag)) return NodeFilter.FILTER_REJECT;
+                return NodeFilter.FILTER_ACCEPT;
+              },
+            });
+            const parts: string[] = [];
+            while (walker.nextNode()) {
+              const t = walker.currentNode.textContent?.trim();
+              if (t) parts.push(t);
+            }
+            return { title, url, text: parts.join('\n').slice(0, 10000) };
+          },
+        });
+        const result = results?.[0]?.result as { title: string; url: string; text: string } | undefined;
+        if (result?.text) {
+          setPageContext({ title: result.title, url: result.url, text: result.text });
+          return;
+        }
+        setContextError('Cannot extract page content');
+      } catch {
+        setContextError('Cannot access this page. Try refreshing.');
+      }
     } finally {
       setLoadingContext(false);
     }
@@ -116,9 +157,10 @@ export default function App() {
         return updated;
       });
     } catch (err) {
+      const errMsg = err instanceof Error ? err.message : String(err);
       setMessages((prev) => {
         const updated = [...prev];
-        updated[updated.length - 1] = { role: 'assistant', content: `Error: ${(err as Error).message}`, streaming: false };
+        updated[updated.length - 1] = { role: 'assistant', content: `Error: ${errMsg}`, streaming: false };
         return updated;
       });
     } finally {
@@ -265,6 +307,9 @@ export default function App() {
             >
               Clear
             </button>
+          )}
+          {contextError && (
+            <span style={{ color: '#f85149', fontSize: '11px', lineHeight: '1.3' }}>{contextError}</span>
           )}
         </div>
         <div style={{ display: 'flex', gap: '8px' }}>

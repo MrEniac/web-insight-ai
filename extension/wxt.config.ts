@@ -12,6 +12,7 @@ export default defineConfig({
       'storage',
       'sidePanel',
       'contextMenus',
+      'scripting',
     ],
     host_permissions: [
       'https://github.com/*',
