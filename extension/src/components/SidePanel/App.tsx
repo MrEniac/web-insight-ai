@@ -1,4 +1,6 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useMemo } from 'react';
+import ReactMarkdown from 'react-markdown';
+import remarkGfm from 'remark-gfm';
 
 interface Message {
   role: 'user' | 'assistant' | 'system';
@@ -214,7 +216,10 @@ export default function App() {
               lineHeight: '1.5',
               border: msg.role === 'user' ? 'none' : '1px solid #30363d',
             }}>
-              <div style={{ whiteSpace: 'pre-wrap' }}>{msg.content}{msg.streaming ? '▍' : ''}</div>
+              {msg.role === 'assistant'
+                ? <div className="markdown-body"><ReactMarkdown remarkPlugins={[remarkGfm]}>{msg.content}</ReactMarkdown>{msg.streaming ? '▍' : ''}</div>
+                : <div style={{ whiteSpace: 'pre-wrap' }}>{msg.content}</div>
+              }
             </div>
           </div>
         ))}
