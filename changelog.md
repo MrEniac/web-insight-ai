@@ -1,5 +1,13 @@
 # 更新日志
 
+## [2026-05-23] 修复页面内容读取无反应 + Send 错误反馈
+
+### 修复
+- **App.tsx**：`loadPageContext` 增加双路降级——先尝试内容脚本 `GET_PAGE_CONTENT`，失败后用 `chrome.scripting.executeScript` 直接提取页面文本（解决页面未刷新时内容脚本未注入的问题）
+- **App.tsx**：新增 `contextError` 状态，Read page 失败时显示红色错误提示（如"Cannot access this page. Try refreshing."）
+- **App.tsx**：`sendMessage` 的 catch 改为完整错误提取，避免 `(err as Error).message` 在非 Error 对象时崩溃
+- **wxt.config.ts**：新增 `scripting` 权限，支持 `chrome.scripting.executeScript` API
+
 ## [2026-05-23] AI 聊天回复 Markdown 渲染
 
 ### 新增
