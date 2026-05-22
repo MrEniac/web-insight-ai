@@ -1,5 +1,24 @@
 # 更新日志
 
+## [2026-05-23] 搜索评分算法重构 + 页面上下文读取 + 搜索缓存 + URL信号优化
+
+### 修改
+
+#### 插件端 (extension/)
+- **search.content.ts**：重构 `calculateFinalScore`，AI 权重从固定 70% 改为动态 45-55%（基于关键词重叠度调节信任因子）
+- **search.content.ts**：增加交叉验证逻辑——AI 低分+关键词高分→提升，AI 高分+关键词低分→惩罚
+- **search.content.ts**：新增 `computeTitleMatch` 独立信号（权重 10%）
+- **search.content.ts**：`computeClickBonus` 改为 log 衰减，上限 12 分
+- **search.content.ts**：`tokenize` 新增 CJK n-gram 滑窗（2-4 字），更好支持中文分词
+- **search.content.ts**：`computeUrlSignal` 从白名单加分改为多维信号评估——权威域名(+3~+15)、TLD 信号、路径信号（docs/tutorial 加分、login/download 减分）、参数信号、负面信号（可疑 TLD -6、内容农场关键词 -5、超长 URL -3、HTTP -2、跟踪参数 -1）
+- **search.content.ts**：新增搜索结果缓存 `getSearchCache`/`setSearchCache`，30 分钟 TTL，200 条上限 LRU 淘汰，解决刷新后评分不一致问题
+- **search.content.ts**：搜索防抖从 3s 优化为 1s，增加 `running` 锁防止并发
+- **App.tsx**：SidePanel 新增"读取页面"按钮，用户可一键注入当前页面内容到 AI 聊天
+- **App.tsx**：页面内容作为 system prompt 注入，不混入用户消息
+- **background.ts**：新增 `GET_PAGE_CONTENT` 消息转发
+- **summary.content.ts**：新增 `GET_PAGE_CONTENT` handler，读取页面文本内容返回给 SidePanel
+- **summary.content.ts**：新增 `summarizing` 防重复锁，避免摘要重复请求
+
 ## [2026-05-12] 项目初始化
 
 ### 新增
