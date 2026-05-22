@@ -2,7 +2,7 @@
   "name": "web-insight-ai",
   "description": "AI-powered browsing enhancement layer for developers",
   "private": true,
-  "version": "0.1.0",
+  "version": "1.0.0",
   "type": "module",
   "scripts": {
     "dev": "wxt",

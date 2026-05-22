@@ -6,7 +6,7 @@ export default defineConfig({
   manifest: {
     name: 'Web Insight AI',
     description: 'AI-powered browsing enhancement layer for developers',
-    version: '0.1.0',
+    version: '1.0.0',
     permissions: [
       'activeTab',
       'storage',
