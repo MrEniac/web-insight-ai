@@ -1,5 +1,10 @@
 # 更新日志
 
+## [2026-05-23] 修复 AI 聊天 Send 按钮无反应
+
+### 修复
+- **App.tsx**：`sendMessage` 函数守卫条件 `if (input.trim() || loading)` 缺少取反符，改为 `if (!input.trim() || loading)`，修复点击 Send 无反应的问题
+
 ## [2026-05-23] 搜索评分算法重构 + 页面上下文读取 + 搜索缓存 + URL信号优化
 
 ### 修改
