@@ -14,9 +14,19 @@ export default defineContentScript({
 
     let summarizing = false;
 
-    chrome.runtime.onMessage.addListener((message) => {
+    chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
       if (message.type === 'AI_SUMMARY_REQUEST') {
         triggerSummary();
+      }
+
+      if (message.type === 'GET_PAGE_CONTENT') {
+        const content = ReadabilityService.extract(document);
+        if (content) {
+          sendResponse({ title: content.title, url: content.url, text: content.text });
+        } else {
+          sendResponse({ title: document.title || '', url: window.location.href, text: document.body?.innerText?.slice(0, 8000) || '' });
+        }
+        return true;
       }
     });
 

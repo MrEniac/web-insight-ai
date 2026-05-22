@@ -1,60 +1,3 @@
-import '@/assets/main.css';
-
-declare global {
-  interface Window {
-    __webInsightClickTracked?: boolean;
-    __webInsightAIInjected?: boolean;
-  }
-}
-
-interface SearchCacheEntry {
-  tags: string[][];
-  aiScores: (number | null)[];
-  timestamp: number;
-}
-
-async function getSearchCache(query: string, urls: string[]): Promise<SearchCacheEntry | null> {
-  try {
-    const key = `searchCache_${simpleHash(query + '|' + urls.join('|'))}`;
-    const stored = await chrome.storage.local.get(key);
-    const entry: SearchCacheEntry | undefined = stored[key];
-    if (!entry || !entry.tags || !entry.aiScores) return null;
-    if (Date.now() - entry.timestamp > 30 * 60 * 1000) return null;
-    return entry;
-  } catch {
-    return null;
-}
-
-async function setSearchCache(query: string, urls: string[], tags: string[][], aiScores: (number | null)[]): Promise<void> {
-  try {
-    const key = `searchCache_${simpleHash(query + '|' + urls.join('|'))}`;
-    const entry: SearchCacheEntry = { tags, aiScores, timestamp: Date.now() };
-    await chrome.storage.local.set({ [key]: entry });
-    pruneSearchCache();
-  } catch {}
-}
-
-async function pruneSearchCache(): Promise<void> {
-  try {
-    const all = await chrome.storage.local.get(null);
-    const cacheKeys = Object.keys(all).filter((k) => k.startsWith('searchCache_'));
-    if (cacheKeys.length <= 50) return;
-    const sorted = cacheKeys
-      .map((k) => ({ key: k, ts: (all[k] as SearchCacheEntry)?.timestamp || 0 }))
-      .sort((a, b) => a.ts - b.ts);
-    const toRemove = sorted.slice(0, sorted.length - 30).map((e) => e.key);
-    await chrome.storage.local.remove(toRemove);
-  } catch {}
-}
-
-function simpleHash(str: string): string {
-  let h = 0;
-  for (let i = 0; i < str.length; i++) {
-    h = ((h << 5) - h + str.charCodeAt(i)) | 0;
-  }
-  return (h >>> 0).toString(36);
-}
-
 export default defineContentScript({
   matches: ['https://*.google.com/*', 'https://*.google.co.jp/*', 'https://*.google.co.uk/*', 'https://*.bing.com/*', 'https://*.baidu.com/*'],
   async main(ctx) {
@@ -474,7 +417,6 @@ function computeUrlSignal(url: string): number {
     const path = parsed.pathname.toLowerCase();
     const params = parsed.searchParams;
 
-    // --- 域名权威信号（累加，不互斥） ---
     const authoritySignals: [RegExp, number][] = [
       [/\.gov($|\.[a-z]{2}$)|\.edu($|\.[a-z]{2}$)|\.mil($|\.[a-z]{2}$)/, 12],
       [/(developer\.mozilla\.org|developer\.android\.com|developer\.apple\.com|docs\.microsoft\.com|learn\.microsoft\.com)/, 15],
@@ -492,34 +434,25 @@ function computeUrlSignal(url: string): number {
       if (pattern.test(host)) score += boost;
     }
 
-    // --- 域名结构信号 ---
-    // 子域名信号：docs/developer/learn/wiki 等
     if (/^docs\.|developer\.|documentation\.|learn\.|wiki\./.test(host)) score += 6;
-    // www 子域名轻微加分（说明是正式站点）
     if (/^www\./.test(host)) score += 2;
-    // 域名长度：短域名更可能是官方站（github.com vs some-random-project.pages.github.io）
     const mainDomain = host.replace(/^www\./, '').split('.').slice(-2).join('.');
     if (mainDomain.length <= 6) score += 3;
     else if (mainDomain.length >= 20) score -= 3;
-    // 连字符过多的域名可疑（many-random-words.example.com）
     if ((host.match(/-/g) || []).length >= 4) score -= 4;
 
-    // --- TLD 信号 ---
     const tld = host.split('.').pop() || '';
     const tldScores: Record<string, number> = { gov: 10, edu: 8, org: 4, dev: 3, io: 2, app: 1, cn: -1 };
     if (tldScores[tld]) score += tldScores[tld];
 
-    // --- HTTPS 信号 ---
     if (parsed.protocol === 'https:') score += 3;
     if (parsed.protocol === 'http:') score -= 2;
 
-    // --- 路径深度信号 ---
     const depth = path.split('/').filter(Boolean).length;
-    if (depth === 0) score -= 2;       // 首页通常不是搜索结果的答案
-    else if (depth >= 1 && depth <= 3) score += 2; // 合理深度
-    else if (depth >= 6) score -= 2;     // 过深路径可能质量低
+    if (depth === 0) score -= 2;
+    else if (depth >= 1 && depth <= 3) score += 2;
+    else if (depth >= 6) score -= 2;
 
-    // --- 路径关键词信号 ---
     const pathSignals: [RegExp, number][] = [
       [/\/(docs?|documentation|api|reference|tutorial|guide|manual|handbook)\b/i, 6],
       [/\/(wiki|readme|faq|getting-started|quickstart|examples?)\b/i, 4],
@@ -532,25 +465,17 @@ function computeUrlSignal(url: string): number {
       if (pattern.test(path)) score += delta;
     }
 
-    // --- 查询参数信号 ---
-    // 过多参数可能是指向动态页面/追踪链接
     const paramCount = Array.from(params.keys()).length;
     if (paramCount === 0) score += 1;
     else if (paramCount >= 4) score -= 2;
-    // 常见追踪/会话参数降权
     const trackingParams = ['utm_source', 'utm_medium', 'utm_campaign', 'fbclid', 'gclid', 'ref', 'source'];
     for (const tp of trackingParams) {
       if (params.has(tp)) score -= 1;
     }
 
-    // --- 垃圾/低质量特征扣分 ---
-    // 超长 URL（> 200 字符）可疑
     if (url.length > 200) score -= 3;
-    // URL 中大量数字段（某种 ID 路径）
     if ((path.match(/\/\d{5,}/g) || []).length >= 2) score -= 2;
-    // 常见低质量站点模式
     if (/\.xyz$|\.top$|\.click$|\.buzz$|\.loan$|\.win$|\.tk$|\.ml$|\.ga$|\.cf$/i.test(host)) score -= 6;
-    // 内容农场/聚合站特征
     if (/\b(tracker|proxy|mirror|download|free|crack|serial|keygen|torrent|warez)\b/i.test(path)) score -= 5;
 
   } catch {}
@@ -570,9 +495,51 @@ function extractSearchQuery(): string {
   return '';
 }
 
+async function getSearchCache(query: string, urls: string[]): Promise<{ tags: string[][]; aiScores: (number | null)[] } | null> {
+  try {
+    const key = 'searchCache_' + simpleHash(query + '|' + urls.join('|'));
+    const stored = await chrome.storage.local.get(key);
+    const entry = stored[key] as { tags: string[][]; aiScores: (number | null)[]; timestamp: number } | undefined;
+    if (!entry || !entry.tags || !entry.aiScores) return null;
+    if (Date.now() - entry.timestamp > 30 * 60 * 1000) return null;
+    return entry;
+  } catch {
+    return null;
+  }
+}
+
+async function setSearchCache(query: string, urls: string[], tags: string[][], aiScores: (number | null)[]): Promise<void> {
+  try {
+    const key = 'searchCache_' + simpleHash(query + '|' + urls.join('|'));
+    await chrome.storage.local.set({ [key]: { tags, aiScores, timestamp: Date.now() } });
+    pruneSearchCache();
+  } catch {}
+}
+
+async function pruneSearchCache(): Promise<void> {
+  try {
+    const all = await chrome.storage.local.get(null);
+    const cacheKeys = Object.keys(all).filter((k) => k.startsWith('searchCache_'));
+    if (cacheKeys.length <= 50) return;
+    const sorted = cacheKeys
+      .map((k) => ({ key: k, ts: (all[k] as any)?.timestamp || 0 }))
+      .sort((a, b) => a.ts - b.ts);
+    const toRemove = sorted.slice(0, sorted.length - 30).map((e) => e.key);
+    await chrome.storage.local.remove(toRemove);
+  } catch {}
+}
+
+function simpleHash(str: string): string {
+  let h = 0;
+  for (let i = 0; i < str.length; i++) {
+    h = ((h << 5) - h + str.charCodeAt(i)) | 0;
+  }
+  return (h >>> 0).toString(36);
+}
+
 function setupClickTracking(urls: string[]): void {
-  if (window.__webInsightClickTracked) return;
-  window.__webInsightClickTracked = true;
+  if ((window as any).__webInsightClickTracked) return;
+  (window as any).__webInsightClickTracked = true;
 
   document.addEventListener('click', async (e) => {
     const link = (e.target as HTMLElement).closest('a[href]') as HTMLAnchorElement | null;
@@ -581,20 +548,18 @@ function setupClickTracking(urls: string[]): void {
     if (!href || href.startsWith('javascript:')) return;
 
     try {
-      const domain = extractDomain(href);
-      if (!domain) return;
+      const domain = new URL(href).hostname;
       const stored = await chrome.storage.local.get('searchClicks');
       const clicks: Record<string, { count: number; lastClick: number }> = stored.searchClicks || {};
-      const key = domain;
-      const existing = clicks[key] || { count: 0, lastClick: Date.now() };
+      const existing = clicks[domain] || { count: 0, lastClick: Date.now() };
       existing.count += 1;
       existing.lastClick = Date.now();
-      clicks[key] = existing;
+      clicks[domain] = existing;
 
       const keys = Object.entries(clicks)
         .sort(([, a], [, b]) => b.lastClick - a.lastClick)
         .slice(0, 200);
-      const trimmed: Record<string, { count: number; lastClick: number }> = {};
+      const trimmed: Record<string, any> = {};
       for (const [k, v] of keys) trimmed[k] = v;
 
       await chrome.storage.local.set({ searchClicks: trimmed });
@@ -602,19 +567,14 @@ function setupClickTracking(urls: string[]): void {
   });
 }
 
-function extractDomain(url: string): string | null {
+function getDomainClicks(clicks: Record<string, any>, url: string): number {
   try {
-    return new URL(url).hostname;
+    const domain = new URL(url).hostname;
+    const entry = clicks[domain];
+    if (!entry) return 0;
+    if (typeof entry === 'number') return entry;
+    return (entry as { count: number }).count;
   } catch {
-    return null;
+    return 0;
   }
-}
-
-function getDomainClicks(clicks: Record<string, number> | Record<string, { count: number; lastClick: number }>, url: string): number {
-  const domain = extractDomain(url);
-  if (!domain) return 0;
-  const entry = clicks[domain];
-  if (!entry) return 0;
-  if (typeof entry === 'number') return entry;
-  return (entry as { count: number }).count;
 }

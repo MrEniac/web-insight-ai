@@ -1,6 +1,8 @@
 export default defineBackground(() => {
   console.log('[Web Insight AI] Background service worker started');
 
+  chrome.sidePanel.setPanelBehavior?.({ openPanelOnActionClick: false }).catch(() => {});
+
   chrome.runtime.onInstalled.addListener(() => {
     chrome.contextMenus.create({
       id: 'ai-summary',
@@ -35,6 +37,23 @@ export default defineBackground(() => {
   chrome.commands.onCommand.addListener((command, tab) => {
     if (command === 'ai-summary' && tab?.id) {
       chrome.tabs.sendMessage(tab.id, { type: 'AI_SUMMARY_REQUEST' });
+    }
+  });
+
+  chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+    if (message.type === 'GET_PAGE_CONTENT') {
+      chrome.tabs.query({ active: true, currentWindow: true }).then(([tab]) => {
+        if (!tab?.id) {
+          sendResponse({ error: 'No active tab' });
+          return;
+        }
+        chrome.tabs.sendMessage(tab.id, { type: 'GET_PAGE_CONTENT' }).then((response) => {
+          sendResponse(response);
+        }).catch(() => {
+          sendResponse({ error: 'Content script not available on this page' });
+        });
+      });
+      return true;
     }
   });
 });
