@@ -1,5 +1,11 @@
 # 更新日志
 
+## [2026-05-23] AI 聊天回复 Markdown 渲染
+
+### 新增
+- **App.tsx**：AI 聊天回复使用 `react-markdown` + `remark-gfm` 渲染 Markdown 格式（标题、代码块、列表、表格、引用、链接等）
+- **main.css**：新增 `.markdown-body` 样式，深色主题适配（代码块、表格、引用、链接等）
+
 ## [2026-05-23] 修复 AI 聊天 Send 按钮无反应
 
 ### 修复
