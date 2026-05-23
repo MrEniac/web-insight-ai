@@ -63,25 +63,7 @@ export default defineBackground(() => {
         target: { tabId: tab.id },
         func: () => {
           if ((window as any).__webInsightPicker) return;
-
-          const overlay = document.createElement('div');
-          overlay.style.cssText = `
-            position:fixed;top:0;left:0;right:0;bottom:0;z-index:2147483646;
-            background:rgba(0,0,0,0.3);cursor:crosshair;
-            display:flex;align-items:flex-start;justify-content:center;
-            padding-top:60px;pointer-events:auto;
-          `;
-
-          const tip = document.createElement('div');
-          tip.style.cssText = `
-            background:rgba(30,41,59,0.95);color:#fff;padding:12px 24px;
-            border-radius:8px;font-size:14px;font-weight:500;
-            font-family:-apple-system,BlinkMacSystemFont,sans-serif;
-            box-shadow:0 4px 12px rgba(0,0,0,0.3);pointer-events:none;
-          `;
-          tip.textContent = '👆 Click the element you want to mark as ad · Press Esc to cancel';
-          overlay.appendChild(tip);
-          document.documentElement.appendChild(overlay);
+          (window as any).__webInsightPicker = true;
 
           let hoveredEl: HTMLElement | null = null;
           const origOutlines = new WeakMap<HTMLElement, string>();
@@ -94,7 +76,7 @@ export default defineBackground(() => {
               if (cls.length) path += '.' + cls.map(c => CSS.escape(c)).join('.');
             }
             const parent = el.parentElement;
-            if (parent) {
+            if (parent && parent !== document.documentElement && parent !== document.body) {
               const siblings = Array.from(parent.children).filter(c => c.tagName === el.tagName);
               if (siblings.length > 1) {
                 const idx = siblings.indexOf(el) + 1;
@@ -106,9 +88,28 @@ export default defineBackground(() => {
             return path;
           }
 
+          const tipBar = document.createElement('div');
+          tipBar.id = '__wi-picker-tip';
+          tipBar.style.cssText = `
+            position:fixed;top:0;left:0;right:0;z-index:2147483647;
+            display:flex;align-items:center;justify-content:center;
+            padding:10px 0;pointer-events:none;
+          `;
+          const tipInner = document.createElement('div');
+          tipInner.style.cssText = `
+            background:rgba(30,41,59,0.95);color:#fff;padding:10px 24px;
+            border-radius:0 0 8px 8px;font-size:14px;font-weight:500;
+            font-family:-apple-system,BlinkMacSystemFont,sans-serif;
+            box-shadow:0 4px 12px rgba(0,0,0,0.3);white-space:nowrap;
+          `;
+          tipInner.textContent = 'Click the element to mark as Ad \u00b7 Press Esc to cancel';
+          tipBar.appendChild(tipInner);
+          document.documentElement.appendChild(tipBar);
+
           function mouseMoveHandler(e: MouseEvent) {
+            e.stopPropagation();
             const target = e.target as HTMLElement;
-            if (target === overlay || overlay.contains(target)) return;
+            if (target === tipBar || tipBar.contains(target) || target === document.documentElement || target === document.body) return;
             if (hoveredEl && hoveredEl !== target) {
               const orig = origOutlines.get(hoveredEl) ?? '';
               hoveredEl.style.outline = orig;
@@ -124,46 +125,45 @@ export default defineBackground(() => {
           function clickHandler(e: MouseEvent) {
             e.preventDefault();
             e.stopPropagation();
-            const target = e.target as HTMLElement;
-            if (target === overlay) return;
-
-            const selector = buildSelector(target);
-            const tag = target.tagName.toLowerCase();
-            const reason = 'User marked: <' + tag + '>' + (target.id ? '#' + target.id : '') + (target.className && typeof target.className === 'string' ? '.' + target.className.trim().split(/\s+/).slice(0, 2).join('.') : '');
+            e.stopImmediatePropagation();
 
             if (hoveredEl) {
-              const orig = origOutlines.get(hoveredEl) ?? '';
-              hoveredEl.style.outline = orig;
+              const el = hoveredEl;
+              const orig = origOutlines.get(el) ?? '';
+              el.style.outline = orig;
+
+              const selector = buildSelector(el);
+              const tag = el.tagName.toLowerCase();
+              const classStr = el.className && typeof el.className === 'string' ? el.className.trim().split(/\s+/).slice(0, 2).join('.') : '';
+              const reason = 'User marked: <' + tag + '>' + (el.id ? '#' + el.id : '') + (classStr ? '.' + classStr : '');
+
+              cleanup();
+              chrome.runtime.sendMessage({ type: 'AD_MARK', selector, reason });
+            } else {
+              cleanup();
             }
-
-            overlay.remove();
-            document.removeEventListener('mousemove', mouseMoveHandler, true);
-            document.removeEventListener('keydown', escHandler, true);
-            (window as any).__webInsightPicker = false;
-
-            chrome.runtime.sendMessage({ type: 'AD_MARK', selector, reason });
           }
 
           function escHandler(e: KeyboardEvent) {
             if (e.key === 'Escape') {
-              if (hoveredEl) {
-                const orig = origOutlines.get(hoveredEl) ?? '';
-                hoveredEl.style.outline = orig;
-              }
-              overlay.remove();
-              document.removeEventListener('mousemove', mouseMoveHandler, true);
-              document.removeEventListener('keydown', escHandler, true);
-              (window as any).__webInsightPicker = false;
+              e.preventDefault();
+              cleanup();
             }
           }
 
-          (window as any).__webInsightPicker = true;
-          document.addEventListener('mousemove', mouseMoveHandler, true);
-          overlay.addEventListener('click', (e) => {
-            if (e.target === overlay) {
-              escHandler(new KeyboardEvent('keydown', { key: 'Escape' }));
+          function cleanup() {
+            if (hoveredEl) {
+              const orig = origOutlines.get(hoveredEl) ?? '';
+              hoveredEl.style.outline = orig;
             }
-          });
+            tipBar.remove();
+            document.removeEventListener('mousemove', mouseMoveHandler, true);
+            document.removeEventListener('click', clickHandler, true);
+            document.removeEventListener('keydown', escHandler, true);
+            (window as any).__webInsightPicker = false;
+          }
+
+          document.addEventListener('mousemove', mouseMoveHandler, true);
           document.addEventListener('click', clickHandler, true);
           document.addEventListener('keydown', escHandler, true);
         },
