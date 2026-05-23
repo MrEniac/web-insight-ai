@@ -665,7 +665,7 @@ export function applyHiding(selectors: string[]): number {
         if (el.dataset.webInsightAdHidden === '1') continue;
         el.dataset.webInsightAdHidden = '1';
         el.dataset.webInsightOriginalDisplay = el.style.display || '';
-        el.style.display = 'none';
+        el.style.setProperty('display', 'none', 'important');
         if (!el.dataset.webInsightLabel) {
           el.dataset.webInsightLabel = '1';
         }
@@ -717,7 +717,10 @@ export function restoreAds(): number {
   let count = 0;
 
   document.querySelectorAll<HTMLElement>('[data-web-insight-ad-hidden]').forEach((el) => {
-    el.style.display = el.dataset.webInsightOriginalDisplay || '';
+    const orig = el.dataset.webInsightOriginalDisplay ?? '';
+    el.style.removeProperty('display');
+    if (orig) el.style.setProperty('display', orig);
+    else el.style.removeProperty('display');
     delete el.dataset.webInsightAdHidden;
     delete el.dataset.webInsightOriginalDisplay;
     count++;
@@ -739,16 +742,25 @@ export function restoreAds(): number {
 
 export function markAdElement(selector: string, reason: string): AdResult | null {
   try {
-    const el = document.querySelector<HTMLElement>(selector);
+    let el = document.querySelector<HTMLElement>(selector);
+    if (!el || !el.isConnected) {
+      const simple = selector.split(' > ').pop() || selector;
+      el = document.querySelector<HTMLElement>(simple);
+    }
     if (!el || !el.isConnected) return null;
-    if (el.dataset.webInsightLabel) return null;
+    if (el.dataset.webInsightLabel === 'user-marked') return null;
+
+    const originalDisplay = el.style.display;
+    const originalPosition = el.style.position;
 
     el.dataset.webInsightLabel = 'user-marked';
     el.dataset.webInsightAdHidden = '1';
-    el.dataset.webInsightOriginalDisplay = el.style.display || '';
-    el.style.display = 'none';
-    el.style.outline = '2px dashed rgba(239,68,68,0.8)';
-    el.style.outlineOffset = '-2px';
+    el.dataset.webInsightOriginalDisplay = originalDisplay;
+
+    const origPos = window.getComputedStyle(el).position;
+    if (origPos === 'static') {
+      el.style.setProperty('position', 'relative', 'important');
+    }
 
     const label = document.createElement('span');
     label.className = 'web-insight-ai-ad-label';
@@ -762,21 +774,13 @@ export function markAdElement(selector: string, reason: string): AdResult | null
       font-family:-apple-system,BlinkMacSystemFont,sans-serif;
       line-height:1.4;
     `;
-
-    const origPos = window.getComputedStyle(el).position;
-    if (origPos === 'static') el.style.position = 'relative';
-
-    const origDisplay = el.dataset.webInsightOriginalDisplay;
-    if (origDisplay !== undefined) {
-      el.dataset.webInsightAdHidden = '1';
-      el.dataset.webInsightOriginalDisplay = origDisplay;
-      el.style.display = 'none';
-    }
-
     el.insertBefore(label, el.firstChild);
 
-    const host = window.location.hostname + window.location.pathname;
+    el.style.setProperty('outline', '2px dashed rgba(220,38,38,0.8)', 'important');
+    el.style.setProperty('outline-offset', '-2px', 'important');
+    el.style.setProperty('display', 'none', 'important');
 
+    const host = window.location.hostname + window.location.pathname;
     chrome.storage.local.get('userMarkedAds', (data) => {
       const ads: Array<{ selector: string; reason: string; host: string }> = data.userMarkedAds || [];
       if (!ads.some(a => a.selector === selector && a.host === host)) {
@@ -790,7 +794,7 @@ export function markAdElement(selector: string, reason: string): AdResult | null
       reason: `User marked: ${reason}`,
       confidence: 100,
       hidden: true,
-      snippet: el.outerHTML.slice(0, 300),
+      snippet: `<${el.tagName.toLowerCase()} style="display:none!important">${selector}</${el.tagName.toLowerCase()}>`,
     };
   } catch {
     return null;

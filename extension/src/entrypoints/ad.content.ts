@@ -198,9 +198,10 @@ Respond with ONLY the JSON array, no other text:
 
     async function applyUserMarkedAds() {
       try {
+        const s = await chrome.storage.local.get(['featureAdDetector', 'userMarkedAds']);
+        if (s.featureAdDetector === false) return;
         const host = window.location.hostname + window.location.pathname;
-        const data = await chrome.storage.local.get('userMarkedAds');
-        const ads: Array<{ selector: string; reason: string; host: string }> = data.userMarkedAds || [];
+        const ads: Array<{ selector: string; reason: string; host: string }> = s.userMarkedAds || [];
         const siteAds = ads.filter(a => a.host === host);
         if (siteAds.length > 0) {
           const { markAdElement } = await import('@/services/ad-detector');
@@ -208,7 +209,9 @@ Respond with ONLY the JSON array, no other text:
             markAdElement(ad.selector, ad.reason);
           }
         }
-      } catch {}
+      } catch (e) {
+        console.warn('[Web Insight AI] Failed to apply user-marked ads:', e);
+      }
     }
 
     applyUserMarkedAds();
