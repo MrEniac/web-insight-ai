@@ -23,7 +23,7 @@ public class OpenAiCompatibleProvider implements AiModelProvider {
     @Value("${ai.providers.openai.model:gpt-4o-mini}")
     private String openaiModel;
 
-    @Value("${ai.providers.deepseek.url:https://api.deepseek.com/v1}")
+    @Value("${ai.providers.deepseek.url:https://api.deepseek.com}")
     private String deepseekUrl;
 
     @Value("${ai.providers.deepseek.model:deepseek-chat}")

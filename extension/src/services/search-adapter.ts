@@ -18,6 +18,7 @@ class GoogleAdapter implements SearchAdapter {
       '#rso .g',
       '#rso > div',
       '#search div[data-hveid]',
+      'div[data-hveid][data-ved]',
     ];
 
     let items: NodeListOf<Element> | null = null;
@@ -31,7 +32,7 @@ class GoogleAdapter implements SearchAdapter {
       items.forEach((h3) => {
         const link = h3.closest('a') || h3.querySelector('a');
         if (!link) return;
-        const parent = h3.closest('div[data-hveid]') || h3.closest('.g') || h3.parentElement?.parentElement;
+        const parent = h3.closest('div[data-hveid]') || h3.closest('.g') || h3.parentElement?.parentElement || h3.parentElement;
         if (!parent) return;
         results.push({
           title: h3.textContent?.trim() || '',
@@ -46,17 +47,19 @@ class GoogleAdapter implements SearchAdapter {
     items?.forEach((item) => {
       const titleEl = item.querySelector('h3');
       const linkEl = titleEl?.closest('a') || item.querySelector('a[href^="http"]');
-      const descEl = item.querySelector('[data-sncf], .VwiC3b, span.aCOpRe, div[data-sncf]');
+      const descEl = item.querySelector('[data-sncf], .VwiC3b, span.aCOpRe, div[data-sncf], .lEBKkf, [role="heading"] + div');
 
       if (titleEl && linkEl) {
+        const href = (linkEl as HTMLAnchorElement).href || '';
         results.push({
           title: titleEl.textContent?.trim() || '',
-          url: (linkEl as HTMLAnchorElement).href || '',
+          url: href,
           description: descEl?.textContent?.trim() || '',
           element: item as HTMLElement,
         });
       }
     });
+
     return results;
   }
 

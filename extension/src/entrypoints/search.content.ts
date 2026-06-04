@@ -64,7 +64,7 @@ export default defineContentScript({
           return;
         }
 
-        const unprocessed = results.filter((r) => !r.element.querySelector('.web-insight-ai-tags'));
+        const unprocessed = results.filter((r) => !r.element.querySelector('.web-insight-ai-tags') && !r.element.querySelector('.web-insight-ai-tag-loading'));
         console.log(`[Web Insight AI] Unprocessed results: ${unprocessed.length}, previously processed: ${processedCount}`);
 
         if (unprocessed.length === 0) {
@@ -75,16 +75,18 @@ export default defineContentScript({
         const stored = await chrome.storage.local.get('searchClicks');
         const rawClicks: Record<string, any> = stored.searchClicks || {};
 
-        for (const result of unprocessed.slice(0, 10)) {
-          if (result.element.querySelector('.web-insight-ai-tag-loading')) continue;
+        for (const result of unprocessed) {
           const loadingEl = document.createElement('span');
           loadingEl.className = 'web-insight-ai-tag-loading';
-          loadingEl.textContent = ' ↻ analyzing...';
+          loadingEl.textContent = ' ↻';
           loadingEl.style.cssText = 'font-size:12px;color:#8b949e;margin-left:4px;';
-          result.element.querySelector('h3')?.appendChild(loadingEl);
+          const h3 = result.element.querySelector('h3');
+          if (h3 && !result.element.querySelector('.web-insight-ai-tag-loading')) {
+            h3.appendChild(loadingEl);
+          }
         }
 
-        const batch = unprocessed.slice(0, 10);
+        const batch = unprocessed.slice(0, 20);
         const query = extractSearchQuery();
         const batchUrls = batch.map((r) => r.url);
 
@@ -99,62 +101,62 @@ export default defineContentScript({
           while (tagsMap.length < batch.length) tagsMap.push([]);
           while (aiScores.length < batch.length) aiScores.push(null);
         } else {
-          const batchPrompt = buildSearchBatchPrompt(batch, query);
-          console.log('[Web Insight AI] Sending batch prompt, length:', batchPrompt.length);
+          let aiOk = false;
+          if (batch.length > 0) {
+            const batchPrompt = buildSearchBatchPrompt(batch, query);
+            console.log('[Web Insight AI] Sending batch prompt, length:', batchPrompt.length);
 
-          let fullResponse = '';
+            let fullResponse = '';
 
-          try {
-            if (!isContextValid()) {
-            console.log('[Web Insight AI] Context invalidated, skipping AI call');
-            running = false;
-            return;
+            try {
+              if (!isContextValid()) {
+                console.log('[Web Insight AI] Context invalidated, skipping AI call');
+                running = false;
+                return;
+              }
+              await ai.chatStream(
+                [{ role: 'user', content: batchPrompt }],
+                (chunk) => { fullResponse += chunk; },
+              );
+              aiOk = true;
+            } catch (err) {
+              console.warn('[Web Insight AI] AI call failed, using local scoring only:', err);
+            }
+
+            if (aiOk) {
+              console.log('[Web Insight AI] AI response length:', fullResponse.length);
+              tagsMap = parseBatchResponse(fullResponse, batch.length);
+              aiScores = parseRelevanceScores(fullResponse, batch.length);
+              console.log('[Web Insight AI] Parsed tags:', tagsMap.map((t) => t?.join(',') || 'empty'));
+            }
           }
-            await ai.chatStream(
-              [{ role: 'user', content: batchPrompt }],
-              (chunk) => {
-                fullResponse += chunk;
-              },
-            );
-          } catch (err) {
-            console.error('[Web Insight AI] AI call failed:', err);
-            batch.forEach((result) => {
-              const loading = result.element.querySelector('.web-insight-ai-tag-loading');
-              if (loading) loading.remove();
-            });
-            running = false;
-            return;
+
+          while (tagsMap.length < batch.length) tagsMap.push([]);
+          while (aiScores.length < batch.length) aiScores.push(null);
+
+          if (aiOk) {
+            await setSearchCache(query, batchUrls, tagsMap, aiScores);
           }
-
-          console.log('[Web Insight AI] AI response length:', fullResponse.length);
-          console.log('[Web Insight AI] AI response preview:', fullResponse.substring(0, 300));
-
-          tagsMap = parseBatchResponse(fullResponse, batch.length);
-          aiScores = parseRelevanceScores(fullResponse, batch.length);
-          console.log('[Web Insight AI] Parsed tags:', tagsMap.map((t) => t?.join(',') || 'empty'));
-          console.log('[Web Insight AI] AI scores:', aiScores);
-
-          await setSearchCache(query, batchUrls, tagsMap, aiScores);
         }
 
         batch.forEach((result, i) => {
           const loading = result.element.querySelector('.web-insight-ai-tag-loading');
           if (loading) loading.remove();
-          if (tagsMap[i] && tagsMap[i].length > 0) {
-            try {
-              const keywordScore = computeKeywordOverlap(query, result.title, result.description);
-              const titleMatch = computeTitleMatch(query, result.title);
-              const urlSignal = computeUrlSignal(result.url);
-              const clickCount = getDomainClicks(rawClicks, result.url);
-              const finalScore = calculateFinalScore(keywordScore, urlSignal, aiScores[i], clickCount, titleMatch);
-              console.log(`[Web Insight AI] Result ${i}: ai=${aiScores[i]} kw=${keywordScore} title=${titleMatch} url=${urlSignal} final=${finalScore}`);
+          try {
+            const keywordScore = computeKeywordOverlap(query, result.title, result.description);
+            const titleMatch = computeTitleMatch(query, result.title);
+            const urlSignal = computeUrlSignal(result.url);
+            const clickCount = getDomainClicks(rawClicks, result.url);
+            const finalScore = calculateFinalScore(keywordScore, urlSignal, aiScores[i], clickCount, titleMatch);
+            console.log(`[Web Insight AI] Result ${i}: ai=${aiScores[i]} kw=${keywordScore} title=${titleMatch} url=${urlSignal} final=${finalScore}`);
+            if (tagsMap[i] && tagsMap[i].length > 0) {
               adapter.injectTag(result.element, tagsMap[i], finalScore);
-              processedCount++;
-            } catch (e) {
-              console.warn(`[Web Insight AI] Failed to inject tags for result ${i}:`, e);
+            } else {
+              adapter.injectTag(result.element, [getLocalTag(finalScore)], finalScore);
             }
-          } else {
-            console.log(`[Web Insight AI] No tags for result ${i}: ${result.title}`);
+            processedCount++;
+          } catch (e) {
+            console.warn(`[Web Insight AI] Failed to inject tags for result ${i}:`, e);
           }
         });
 
@@ -602,4 +604,11 @@ function getDomainClicks(clicks: Record<string, any>, url: string): number {
   } catch {
     return 0;
   }
+}
+
+function getLocalTag(score: number): string {
+  if (score >= 80) return '高匹配';
+  if (score >= 65) return '较相关';
+  if (score >= 45) return '一般';
+  return '低相关';
 }
