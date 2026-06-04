@@ -7,8 +7,8 @@ spring:
 
   datasource:
     url: ${DB_URL:jdbc:mysql://localhost:3306/web_insight_ai?useSSL=false&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true}
-    username: ${DB_USERNAME:db_user}
-    password: ${DB_PASSWORD:}
+    username: ${DB_USERNAME:root}
+    password: ${DB_PASSWORD:liaoda123}
     driver-class-name: com.mysql.cj.jdbc.Driver
 
   jpa:
@@ -27,7 +27,7 @@ spring:
 
 ai:
   encryption:
-    key: ${AI_ENCRYPTION_KEY:}
+    key: ${AI_ENCRYPTION_KEY:WebInsightAI2024SecretKey32B!}
 
   ollama:
     url: http://localhost:11434
@@ -55,6 +55,6 @@ cache:
 
 app:
   proxy:
-    enabled: ${PROXY_ENABLED:false}
+    enabled: ${PROXY_ENABLED:true}
     host: ${PROXY_HOST:127.0.0.1}
     port: ${PROXY_PORT:7890}

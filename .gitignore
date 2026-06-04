@@ -14,10 +14,10 @@ extension/.wxt/
 
 # Build output
 backend/target/
-backend/.mvn/
 *.jar
+!**/maven-wrapper.jar
 *.class
-!backend/.mvn/wrapper/
+backend/.mvn/repository/
 
 # Maven
 *.war

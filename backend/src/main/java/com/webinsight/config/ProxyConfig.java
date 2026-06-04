@@ -13,7 +13,7 @@ public class ProxyConfig {
     @Value("${app.proxy.port:7890}")
     private int proxyPort;
 
-    @Value("${app.proxy.enabled:false}")
+    @Value("${app.proxy.enabled:true}")
     private boolean enabled;
 
     @PostConstruct

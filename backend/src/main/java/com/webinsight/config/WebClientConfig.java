@@ -17,7 +17,7 @@ import java.util.concurrent.TimeUnit;
 @Configuration
 public class WebClientConfig {
 
-    @Value("${app.proxy.enabled:false}")
+    @Value("${app.proxy.enabled:true}")
     private boolean proxyEnabled;
 
     @Value("${app.proxy.host:127.0.0.1}")
