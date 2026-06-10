@@ -1,0 +1,59 @@
+# IDE
+.idea/
+.vscode/
+*.iml
+*.ipr
+*.iws
+
+# Dependencies
+node_modules/
+extension/node_modules/
+extension/dist/
+extension/.output/
+extension/.wxt/
+
+# Build output
+backend/target/
+*.jar
+!**/maven-wrapper.jar
+*.class
+backend/.mvn/repository/
+
+# Maven
+*.war
+*.ear
+.mvn/wrapper/maven-wrapper.jar
+
+# Environment
+.env
+.env.local
+.env.production
+*.env
+!.env.example
+
+# Secrets - local config with real credentials
+backend/src/main/resources/application-local.yml
+backend/src/main/resources/application-local.properties
+
+# Logs
+*.log
+npm-debug.log*
+logs/
+
+# OS
+.DS_Store
+Thumbs.db
+*.crswap
+
+# Temp
+*.tmp
+*.swp
+*.bak
+~$*
+
+# IDE specific
+*.code-workspace
+
+# Local project docs (keep locally, not in repo)
+Plan.md
+DEVELOPMENT_PLAN.md
